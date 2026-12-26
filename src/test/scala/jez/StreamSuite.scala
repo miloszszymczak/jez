@@ -85,6 +85,12 @@ class StreamSuite extends WorkerChecks:
        |vl running = Shared(MtVector(0, 0))
        |vl results = ns.take(60).mapParallel(5, n => {
        |  running.use { r => { r[0] += 1; if (r[0] > r[1]) r[1] = r[0] } }
+       |  // The first ones wait for each other, so that a slow computer has five at once too.
+       |  mt tries = 0
+       |  while (n <= 5 && running.use { r => r[1] } < 5 && tries < 10000) {
+       |    sleep(1.milliseconds)
+       |    tries += 1
+       |  }
        |  sleep((n % 4).milliseconds)
        |  running.use { r => r[0] -= 1 }
        |  n * 2
