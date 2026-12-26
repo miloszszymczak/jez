@@ -67,7 +67,7 @@ fn discountForLargeOrders(): Unit = {
 - Each package only sees its own dependencies, so two versions of one package don't get in each other's way.
 - `"2.1"` means at least 2.1 and below 3. Below 1.0, the second number counts as the major one: `"0.4"` stays below 0.5. `"=2.1.3"` is exact.
 - Versions are tags such as `v2.1.0` or `2.1.0`. The lock file has the commit and a SHA-256 of the files. If either doesn't fit, the build stops.
-- Building never runs code of a package, and packages can only contain jez code, no C.
+- Building never runs code of a package, and packages can only contain jez code, no C, apart from [native ones](packages.md).
 - Copies are kept in the folder that `JEZ_CACHE` names. `--offline` uses only them.
 - The compiler calls the `git` of the system, so private repositories work with the keys that are already set up.
 

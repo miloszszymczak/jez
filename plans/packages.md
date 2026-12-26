@@ -47,6 +47,8 @@ Both follow something outside of jez: the versions of PostgreSQL, and those of A
 Files of Avro with 400,000 rows take as long as before: 0.14 s to write and 0.026 s to read.
 So do queries: 0.23 s for 500,000 rows, and 1.17 s for 5,000 queries one after another, from PostgreSQL in Docker.
 
-## Still open
+## Publishing
 
-Both packages need repositories of their own in `jez-lang` with version tags, and entries in the index. Until then, `jez add postgres` and `jez add avro` find nothing, and projects name the folder.
+The source stays in `packages`, because the tests of the compiler need it. `tools/publish.sh avro --push` brings its commits and the tag of its version into `jez-lang/avro`. A new version needs another number in `project.jp` first. A published one can't change.
+
+The entries of the index are in `index/packages`, and go to `jez-lang/index` after the repositories exist.
