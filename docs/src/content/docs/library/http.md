@@ -72,7 +72,7 @@ A program that is only a server needs neither `open` nor a `Future`: `server.run
 | --- | --- |
 | `server.get(path) { … }` | Answers `GET` for this path with a function, and `HEAD` too. There are also `post`, `put`, `patch` and `delete` |
 | `server.route(method, path) { … }` | The same for any method |
-| `server.add(controller, under = "")` | Adds all routes of a [controller](#controllers). With `under = "/api"`, their paths start with that |
+| `server.add(controller, under = "")` | Adds all routes of a [controller](#controllers). With `under = "/api"`, their paths start with that. It also takes a `List` of controllers |
 | `server.open()` | Takes the port and gives back the address. `run` does this too |
 | `server.around(step, under = "")` | Puts a [step](#steps-around-requests) around the routes, for example to sign in |
 | `server.files(path, folder)` | Answers with the [files](#files) of a folder |
@@ -168,9 +168,40 @@ fn main(): Unit = {
 
 ### Controllers
 
-A controller is a class that extends `Controller`. Its routes are the methods with one of the annotations `@get`, `@post`, `@put`, `@patch` and `@delete`. They have a path, or answer at the path of the class. `@path("/users")` before the class is what all of its paths start with.
+A controller is a class that extends `Controller`, and only a class can be one. Its routes are the methods with one of the annotations `@get`, `@post`, `@put`, `@patch` and `@delete`. They have a path, or answer at the path of the class. `@path("/users")` before the class is what all of its paths start with.
 
 What the class needs are its arguments, as in `Users(store)`, so `main` shows how the parts of a program belong together. One object answers all requests, also at the same time. So it can't have fields that change, only `Shared`, and the compiler checks that.
+
+`Controller` is also a type like others, so a function can choose one, and a list can hold several:
+
+```jez
+import jez.http.*
+
+class Health extends Controller {
+  @get("/health")
+  fn health(): String = "fine"
+}
+
+@path("/teas")
+class Teas(names: Vector[String]) extends Controller {
+  @get("/{id}")
+  fn find(id: Int): String+ = if (id < names.size) Some(names[id]) else None
+}
+
+fn controllers(names: Vector[String]): List[Controller] = List(Health(), Teas(names))
+
+fn main(): Unit = {
+  vl server = Server()
+  server.add(controllers(Vector("Mint", "Rooibos")), under = "/api")
+  print(server.answer(Request("GET", "/api/health")).text)
+  print(server.answer(Request("GET", "/api/teas/1")).text)
+}
+```
+
+```text title="Output"
+Ok(fine)
+Ok(Rooibos)
+```
 
 ## Steps around requests
 

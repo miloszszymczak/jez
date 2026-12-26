@@ -1974,6 +1974,8 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
       case Operation.CheckJson(tpe)   => expr(json.check(actual(tpe), arg(0), arg(1)))
       case Operation.ReadJsonKey(tpe) => expr(json.readKey(actual(tpe), arg(0)))
       case Operation.MakeJson(tpe)    => expr(json.make(actual(tpe), arg(0)))
+      case Operation.AddRoutes(tpe) =>
+        Routes.adding(dataOf(tpe), arg(0), arg(1), arg(2)).fold(error => throw Mistake(error), expr)
       case Operation.TakeJson(tpe)    => expr(json.take(actual(tpe), arg(0)))
       case Operation.AbsentJson(tpe)  => expr(json.absent(actual(tpe)))
       case Operation.SchemaPart(tpe)  => expr(Expr.Text(components.part(actual(tpe))))

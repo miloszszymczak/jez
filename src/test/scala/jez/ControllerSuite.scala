@@ -129,6 +129,103 @@ class ControllerSuite extends WorkerChecks:
     """GET /even/2: 200  2"""
   )
 
+  private val shop =
+    """|import jez.http.*
+       |record Tea(id: Int, name: String)
+       |@path("/teas")
+       |class Teas(names: Vector[String]) extends Controller {
+       |  @get("/{id}")
+       |  fn find(id: Int): Tea+ = if (id < names.size) Some(Tea(id, names[id])) else None
+       |  @post
+       |  fn create(tea: Tea, isHot: Bool = true): Created[Tea] = Created(tea)
+       |}
+       |class Items[T](all: Vector[T]) extends Controller {
+       |  @get("/first")
+       |  fn first(): T = all[0]
+       |  @get("/all")
+       |  fn every(): Vector[T] = all
+       |}
+       |trait Named extends Controller { fn name: String }
+       |class Health(vl name: String) extends Named {
+       |  @get("/health")
+       |  fn health(): String = "$name is fine"
+       |}
+       |""".stripMargin
+
+  testProgram(
+    "a controller whose class isn't known",
+    shop +
+      """|fn chosen(n: Int): Controller = if (n > 5) Health("chosen") else Items(Vector(n))
+         |fn made[T](x: T): Controller = Items(Vector(x))
+         |fn main(): Unit = {
+         |  vl server = Server(port = 0)
+         |  vl named: Named = Health("named")
+         |  server.add(named)
+         |  server.add(chosen(3), "/a")
+         |  server.add(chosen(7), under = "/a")
+         |  server.add(made("text"), under = "/b")
+         |  server.add(made(Tea(1, "Mint")), under = "/c")
+         |  server.add(if (server.port == 0) Health("zero") else Teas(Vector()), "/d")
+         |  server.add(server.port match { case 0 => Teas(Vector("Rooibos")); case _ => Health("other") }, "/e")
+         |  for (p : Vector("/health", "/a/first", "/a/health", "/b/first", "/b/all", "/c/first", "/d/health", "/e/teas/0"))
+         |    print("$p ${server.answer(Request("GET", p)).text.getOrElse("?")}")
+         |}
+         |""".stripMargin
+  )(
+    "/health named is fine",
+    "/a/first 3",
+    "/a/health chosen is fine",
+    "/b/first text",
+    """/b/all ["text"]""",
+    """/c/first {"id":1,"name":"Mint"}""",
+    "/d/health zero is fine",
+    """/e/teas/0 {"id":0,"name":"Rooibos"}"""
+  )
+
+  testProgram(
+    "a list of controllers is the same as one after the other",
+    shop +
+      """|fn main(): Unit = {
+         |  vl (one, other) = (Server(port = 0), Server(port = 0))
+         |  one.add(Teas(Vector("Mint")))
+         |  one.add(Items(Vector(1, 2)))
+         |  one.add(Health("shop"))
+         |  one.add(Health("shop"), under = "/api")
+         |  vl all: List[Controller] = List(Health("shop"))
+         |  other.add(List(Teas(Vector("Mint")), Items(Vector(1, 2)), Health("shop")))
+         |  other.add(all, under = "/api")
+         |  other.add(List[Controller]())
+         |  for (s : Vector(one, other)) s.openApi("Shop")
+         |  fn answers(s: Server): Vector[String] =
+         |    Vector("/teas/0", "/teas/1", "/teas/x", "/first", "/all", "/health", "/api/health", "/api/first", "/openapi.json").map { p =>
+         |      vl r = s.answer(Request("GET", p))
+         |      "${r.status} ${r.text}"
+         |    }
+         |  print(answers(one) == answers(other))
+         |  answers(other).take(8).foreach(a => print(a))
+         |  vl api = answers(other)[8]
+         |  print(Vector("\"/teas/{id}\"", "\"/api/health\"", "\"Items\"", "\"isHot\"").map(part => api.contains(part)))
+         |}
+         |""".stripMargin
+  )(
+    "true",
+    """200 Ok({"id":0,"name":"Mint"})""",
+    """404 Ok({"title":"Not Found","status":404,"detail":"there is nothing at this address"})""",
+    """400 Ok({"title":"Bad Request","status":400,"detail":"id: expected a whole number, found \"x\""})""",
+    "200 Ok(1)",
+    "200 Ok([1,2])",
+    "200 Ok(shop is fine)",
+    "200 Ok(shop is fine)",
+    """404 Ok({"title":"Not Found","status":404,"detail":"there is nothing at this address"})""",
+    "Vector(true, true, true, true)"
+  )
+
+  test("the same route in two controllers of a list") {
+    val source = shop + "fn main(): Unit = Server(port = 0).add(List(Health(\"a\"), Teas(Vector()), Health(\"b\")))"
+    for mode <- BuildMode.values; outcome <- runWith(source, mode, List(1)) do
+      assertEquals((outcome.status, outcome.errors.linesIterator.next()), (1, "test.jez:18:3: GET /health is there twice"))
+  }
+
   private def wrong(name: String)(program: String)(messages: String*)(using munit.Location): Unit =
     test(s"error: $name") {
       val start = "import jez.http.*\nrecord User(id: Int)\n"
@@ -186,9 +283,29 @@ class ControllerSuite extends WorkerChecks:
     "10:20: the path has to be written here, so that it is clear where 'a' comes from"
   )
 
+  wrong("types that can't be controllers")(
+    "class Empty extends Controller\nrecord Tea(id: Int) extends Controller\nobject All extends Controller\ntrait Fine extends Controller"
+  )(
+    "3:1: 'Empty' has no routes. They need an annotation, such as '@get(\"/users\")'",
+    "4:1: only a class can be a controller, and 'Tea' is none",
+    "5:1: only a class can be a controller, and 'All' is none"
+  )
+
+  wrong("wrong lists of controllers")(
+    controller("  @get\n  fn a(): Int = 1") + "\n" + route("server.add(Vector(Users()))\n  server.add(List(1))\n  server.add(List(1).map(n => n))")
+  )(
+    "10:3: 'add' needs a controller or a List of them, not a Vector[Users]",
+    "11:19: expected Controller, found Int",
+    "12:3: 'add' needs a controller or a List of them, not a List[Int]"
+  )
+
+  wrong("a route that doesn't fit what a type parameter stands for")(
+    "class Items[T](all: Vector[T]) extends Controller {\n  @get(\"/one\")\n  fn one(): T = all[0]\n}\n" + route("server.add(Items(Vector((x: Int) => x)))")
+  )("4:3: Int => Int can't be the answer of a route, because it is a function, in Items[Int => Int]")
+
   wrong("a controller with changeable data")(
     controller("  mt count = 0\n  @get\n  fn next(): Int = {\n    count += 1\n    count\n  }") + "\n" + route("server.add(Users())")
-  )("14:3: a route of a Server can't use 'Users', because 'count' of Users can change")
+  )("6:3: a route of a Server can't use 'Users', because 'count' of Users can change")
 
   test("a controller and a client, also without races") {
     val source =

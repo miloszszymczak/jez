@@ -1,6 +1,6 @@
 # Services
 
-Planned on 2026-12-26. Not built yet.
+Planned on 2026-12-26. Stage 1 is built, the others are not.
 
 A program names its parts with `@service`, and the compiler writes the code that creates them and passes them to each other. Nothing happens by name or by looking types up while the program runs: a part that is missing is an error of the compiler, and the finished program is the same as one wired by hand.
 
@@ -137,6 +137,13 @@ Settled on 2026-12-26, before the first stage.
 | 5 | Documentation with a small web shop, and the editors: going from a parameter to its service, and completion of `@service` | The samples run as tests |
 
 Stage 1 is useful without the others.
+
+### Stage 1, on 2026-12-26
+
+- **A hidden method** in each class that extends `Controller` adds its routes. Its code is only made when a program uses it, and once for each type that a type parameter stands for, because a `String` is answered as text and other values as JSON.
+- **Speed:** three runs with 64 connections gave 124,000 to 144,000 requests per second before and 131,000 to 143,000 after. A million calls of `server.answer` took 0.62 seconds before and after. The programs have the same size. Checked only on the Mac.
+- **New errors:** a class without routes is reported where it is defined, also if nothing adds it. Only a class can extend `Controller`, apart from traits.
+- **Other places in messages:** a route that exists twice, or uses data that can change, is now reported at the route and not at `server.add`. In a list, that call wouldn't say which controller it is.
 
 ## Left out for now
 

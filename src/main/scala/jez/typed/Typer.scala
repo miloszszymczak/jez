@@ -909,6 +909,7 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
   /** Checks that a type fits together with the traits that it extends. */
   private def checkTraits(source: DataSource): Unit =
     val data = source.data
+    if !data.isTrait && Routes.isController(data.self) then Routes(errors).addMethod(data, source.span)
     val extensions = shared.extensions.getOrElse(data, Nil)
     val members = source.members ++ extensions.flatMap(_.functions)
     val ancestors = Members.ancestors(data.self)
@@ -980,6 +981,7 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
 
   /** Checks that an extension has what the traits need that it adds to some types. */
   private def checkAdded(source: ExtensionSource, added: Added): Unit =
+    if added.traits.exists(Routes.isController) then errors.report("an extension can't make a controller. Only a class can be one", source.source.span)
     val names = added.traits.flatMap(_.definition.methods.values.filter(!_.isPrivate).map(_.name)).distinct
     val missing = names.flatMap { name =>
       val inherited = Members.inherited(added.traits, name)

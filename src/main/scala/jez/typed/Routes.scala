@@ -1,6 +1,6 @@
 package jez.typed
 
-import jez.syntax.{ParamKind, Span}
+import jez.syntax.{ParamKind, SourceError, Span}
 
 /** Which requests a method of a controller answers. `path` comes after that of its class. */
 final case class Route(method: String, path: String, span: Span)
@@ -32,27 +32,28 @@ private final class Routes(errors: Errors):
     val add = serverType.methods("_addRoute")
     Expr.Call(add, Nil, Some(server), add.parameters.zip(List(method, under, path, Expr.Bool(work.isStreamed), work.describe, work.answer)).map(Argument(_, _)), isExact = false)(span)
 
-  /** `server.add(Users(), under = "/api")` */
-  def add(server: Expr, controller: Expr, under: Expr, span: Span): Expr = controller.tpe.known match
-    case data: Type.Data if data.definition.isClass && isController(data) =>
-      val found = routesOf(data.definition)
-      if found.isEmpty then errors.report(s"'${data.definition.name}' has no routes. They need an annotation, such as '@get(\"/users\")'", span)
-      // Mistakes are reported where the class is.
-      if found.isEmpty || found.exists((method, route) => problemsOf(handlerOf(data, method, controller), Some(route.method), Some(namesIn(pathOf(data.definition, route)))).nonEmpty) then Expr.Invalid
-      else
-        def variable(name: String, value: Expr) = Variable(name, value.tpe, mutable = false)
-        val (onto, behind, object_) = (variable("server", server), variable("under", under), variable(data.definition.name, controller))
-        val calls = found.map { (method, route) =>
-          val path = pathOf(data.definition, route)
-          added(Expr.Read(onto), Expr.Text(route.method), Expr.Read(behind), Expr.Text(path), work(handlerOf(data, method, Expr.Read(object_)), namesIn(path), data.definition.name), span)
-        }
-        Expr.Block(List(Statement.Define(onto, server), Statement.Define(object_, controller), Statement.Define(behind, under)), inOrder(calls))
-    case data: Type.Data if data.definition.isTrait && isController(data) =>
-      errors.report(s"'add' needs to know the class of the controller, and '${data.definition.name}' is a trait", span)
-      Expr.Invalid
-    case other =>
-      errors.report(s"'add' needs a class that extends Controller, not ${JsonCode.article(other)}", span)
-      Expr.Invalid
+  /** Adds the routes of a controller to a server. For one with type parameters, `data` says what they stand for. */
+  private def adding(data: Type.Data, controller: Expr, server: Expr, under: Expr): Expr =
+    def variable(name: String, value: Expr) = Variable(name, value.tpe, mutable = false)
+    val (onto, behind, object_) = (variable("server", server), variable("under", under), variable(data.definition.name, controller))
+    val calls = routesOf(data.definition).map { (method, route) =>
+      val path = pathOf(data.definition, route)
+      val handler = handlerOf(data, method, Expr.Read(object_))
+      for problem <- problemsOf(handler, Some(route.method), Some(namesIn(path))) do errors.report(s"$problem, in ${data.show}", route.span)
+      added(Expr.Read(onto), Expr.Text(route.method), Expr.Read(behind), Expr.Text(path), work(handler, namesIn(path), data.definition.name), route.span)
+    }
+    Expr.Block(List(Statement.Define(onto, server), Statement.Define(object_, controller), Statement.Define(behind, under)), inOrder(calls))
+
+  /** Gives a class that extends `Controller` the hidden method that adds its routes. */
+  def addMethod(data: DataType, span: Span): Unit =
+    if !data.isClass then errors.report(s"only a class can be a controller, and '${data.name}' is none", span)
+    else
+      if routesOf(data).isEmpty then errors.report(s"'${data.name}' has no routes. They need an annotation, such as '@get(\"/users\")'", span)
+      val inherited = typeOf("Controller").methods(addingMethod)
+      val params = inherited.parameters.map(one => Parameter(Variable(one.name, one.variable.tpe, mutable = false), writesDefault = false))
+      val method = Signature(addingMethod, Place.Method(data), Nil, Some(params), Type.Unit, isPrivate = false, isInfix = false, isOverride = true, isFinished = true, origin = data.origin)
+      method.body = Expr.Builtin(Operation.AddRoutes(data.self), (method.self.get :: params.map(_.variable)).map(Expr.Read(_)), Type.Unit)
+      data.methods += addingMethod -> method
 
   /** Reports mistakes in the routes of a type, also if nothing uses it. */
   def checkController(data: DataType, span: Span): Unit =
@@ -265,7 +266,7 @@ private final class Routes(errors: Errors):
         call("_errorAnswer", member(error, "status").get, message.getOrElse(Expr.Text("")))
       }
 
-object Routes:
+private[jez] object Routes:
   private[typed] val needsController = "a route needs a class that extends Controller, from 'jez.http'"
   private val path = List("jez", "http")
   private val nowhere = Span(0, 0)
@@ -295,6 +296,7 @@ object Routes:
 
   private def typeOf(name: String): DataType = Library.standard.requirement(path, name)
   private def serverType: DataType = typeOf("Server")
+  private[typed] def controller: Type = typeOf("Controller").self
   private[typed] def request: Type = typeOf("Request").self
 
   /** Whether it is a method of `Server` that takes routes. */
@@ -313,7 +315,15 @@ object Routes:
     case other                       => other
 
   private def isRequest(tpe: Type): Boolean = isOwn(tpe, "Request")
-  private def isController(data: Type.Data): Boolean = (data :: Members.ancestors(data)).exists(isOwn(_, "Controller"))
+  /** The code of a controller's hidden method, once its type parameters are known. */
+  private[jez] def adding(data: Type.Data, controller: Expr, server: Expr, under: Expr): Either[SourceError, Expr] =
+    val errors = Errors()
+    val code = Routes(errors).adding(data, controller, server, under)
+    errors.all.headOption.toLeft(code)
+
+  private val addingMethod = "_addTo"
+
+  private[typed] def isController(data: Type.Data): Boolean = (data :: Members.ancestors(data)).exists(isOwn(_, "Controller"))
 
   private def callOf(name: String, typeArgs: List[Type], args: Expr*): Expr =
     val function = Library.standard.function(path, name)

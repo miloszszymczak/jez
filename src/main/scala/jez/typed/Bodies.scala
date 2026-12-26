@@ -1477,9 +1477,24 @@ private final class Bodies(
     def text(name: String): Expr = check(given_(name).value, Type.String, scope)
     if !isRight then None
     else if function.name == "add" then
-      val controller = infer(given_("controller").value, None, scope)
+      val source = given_("controller").value
+      // The elements of a list that is written here can have different classes, and so can the branches.
+      val controller = source match
+        case syntax.Expr.Call(syntax.Expr.Name("List"), _) => infer(source, Some(Type.Data(DataType.List, List(Routes.controller))), scope)
+        case _: (syntax.Expr.If | syntax.Expr.Match)       => check(source, Routes.controller, scope)
+        case _                                             => infer(source, None, scope)
       val under = given_.get("under").map(arg => check(arg.value, Type.String, scope)).getOrElse(Expr.Text(""))
-      Some(if List(receiver, controller, under).exists(isUnknown) then Expr.Invalid else routes.add(receiver, controller, under, call.span))
+      def add(function: Signature) = convert(controller, function.parameters.head.variable.tpe).map { value =>
+        Expr.Call(function, Nil, Some(receiver), function.parameters.zip(List(value, under)).map(Argument(_, _)), isExact = false)(call.span)
+      }
+      Some(
+        if List(receiver, controller, under).exists(isUnknown) then Expr.Invalid
+        else add(function).orElse(add(function.owner.get.methods("_addAll"))).getOrElse {
+          val tpe = controller.tpe
+          val needed = if elementOf(tpe).isDefined then "a controller or a List of them" else "a class that extends Controller"
+          invalid(s"'add' needs $needed, not ${JsonCode.article(tpe)}", call.span)
+        }
+      )
     else
       val texts = names.init.map(text)
       def written(name: String) = names.indexOf(name) match

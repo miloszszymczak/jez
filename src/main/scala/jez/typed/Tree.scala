@@ -355,6 +355,9 @@ enum Operation:
   case MakeJson(tpe: Type)
   case TakeJson(tpe: Type)
 
+  /** Adds the routes of a controller to a server. `Routes` makes the code. */
+  case AddRoutes(controller: Type.Data)
+
   /** What a missing key stands for. `None` if it is an error. */
   case AbsentJson(tpe: Type)
 

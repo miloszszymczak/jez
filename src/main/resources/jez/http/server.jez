@@ -39,8 +39,10 @@ class Server(vl port: Int = 8080, vl host: String = "127.0.0.1", vl limits: Http
     if (!problem.isEmpty) _stop(problem)
   }
 
-  // Adds all routes of a controller, with paths that start with 'under'. The compiler replaces this.
-  fn add(controller: Controller, under: String = ""): Unit = _fail("'add' needs the class of the controller")
+  // Adds all routes of a controller, with paths that start with 'under'. It can also be a 'List' of controllers.
+  fn add(controller: Controller, under: String = ""): Unit = controller._addTo(this, under)
+  fn _addAll(controllers: List[Controller], under: String): Unit = for (c : controllers) c._addTo(this, under)
+
   // What the compiler calls for all routes. 'describe' is for 'openApi'.
   fn _addRoute(method: String, under: String, path: String, isStreamed: Bool, describe: () => _Operation, answer: Request => Response): Unit = {
     vl start = if (under.endsWith("/")) under.take(under.size - 1) else under

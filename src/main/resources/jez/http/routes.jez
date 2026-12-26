@@ -5,7 +5,10 @@ import jez.json.{Json, JsonError, _Readable, _Written, toJson, toJsonBytes}
 
 // A class with routes, which are methods with annotations such as '@get("/{id}")'.
 // 'server.add' takes its objects.
-trait Controller
+trait Controller {
+  // The compiler replaces this in each class with code that calls 'server._addRoute' for its routes.
+  fn _addTo(server: Server, under: String): Unit = ()
+}
 
 // As the result of a route, this is an answer with the status 201. 'location' is the address of what is new.
 record Created[T](value: T, location: String+ = None)
