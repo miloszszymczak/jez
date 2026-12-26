@@ -51,4 +51,4 @@ So do queries: 0.23 s for 500,000 rows, and 1.17 s for 5,000 queries one after a
 
 The source stays in `packages`, because the tests of the compiler need it. `tools/publish.sh avro --push` brings its commits and the tag of its version into `jez-lang/avro`. A new version needs another number in `project.jp` first. A published one can't change.
 
-The entries of the index are in `index/packages`, and go to `jez-lang/index` after the repositories exist.
+The entries of the index are in `index/packages`, and are on GitHub in `jez-lang/index`. Version 0.1.0 of both packages is published.

@@ -5,12 +5,10 @@ description: Queries with safe values, rows as records, transactions, and result
 
 `jez.sql` has queries and what comes back from them. The package `postgres` connects to PostgreSQL, from version 14 on. The driver is written in jez, so nothing has to be installed for it.
 
-It is a [package of its own](/jez/start/packages/#native-packages), which doesn't come with the compiler. It isn't in the index yet. Until then, take it from the folder `packages/postgres` of [jez's repository](https://github.com/jez-lang/jez):
+It is a [package of its own](/jez/start/packages/#native-packages), which doesn't come with the compiler. Add it to a [project](/jez/start/projects/):
 
-```hocon
-dependencies {
-  postgres { folder = "../jez/packages/postgres" }
-}
+```sh
+jez add postgres
 ```
 
 ```jez

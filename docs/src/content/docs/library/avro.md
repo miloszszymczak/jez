@@ -5,12 +5,10 @@ description: Schemas from records, files that Java and other programs read, chan
 
 The package `avro` reads and writes Apache Avro, a compact format that always goes with a schema. The compiler makes the schema from a type, so there is nothing to generate and nothing to keep in step. All types that work with [JSON](/jez/library/json/) work here too, with the same annotations, apart from the few cases [below](#types).
 
-It is a [package of its own](/jez/start/packages/#native-packages), which doesn't come with the compiler. It isn't in the index yet. Until then, take it from the folder `packages/avro` of [jez's repository](https://github.com/jez-lang/jez):
+It is a [package of its own](/jez/start/packages/#native-packages), which doesn't come with the compiler. Add it to a [project](/jez/start/projects/):
 
-```hocon
-dependencies {
-  avro { folder = "../jez/packages/avro" }
-}
+```sh
+jez add avro
 ```
 
 ```jez
