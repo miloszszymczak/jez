@@ -1483,6 +1483,7 @@ private final class Bodies(
           Services(services, errors, convert(_, _).isDefined, (value, tpe, span) => convert(value, tpe).map(checkCopy(_, span)), typer.takes, one => typer.notes.foreach(_.injected += one)).inject(needed, values, call.span) match
             case Some((steps, value, injection)) =>
               typer.shared.injections += injection
+              for notes <- typer.notes do notes.injections += injection
               if setups.forall(_.isEmpty) && steps.isEmpty then value else Expr.Block(setups.flatten ++ steps, value)
             case None => Expr.Invalid
       case _ => invalid(Bodies.injectForm, call.span)

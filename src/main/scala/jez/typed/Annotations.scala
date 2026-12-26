@@ -195,6 +195,27 @@ private[jez] object Annotations:
     "service" -> List(Place.Class, Place.Object, Place.Function)
   )
 
+  /** What each annotation does, for an editor. */
+  private[jez] val meanings = Map(
+    "name" -> "The name in files, tables and requests, instead of the one in the program",
+    "names" -> "A rule for the names in files of all fields and cases that have no `@name`: `snakeCase`, `kebabCase`, `camelCase` or `upperCase`",
+    "alias" -> "One more name to accept when reading. There can be several.",
+    "skip" -> "Leaves the field out when reading and writing. It needs a default value.",
+    "tag" -> "The key that tells the cases of an enum apart in files, instead of `type`",
+    "table" -> "The table of the record in a database",
+    "decimal" -> "How many digits a `Decimal` has in Avro, in all and behind the point",
+    "path" -> "What the paths of all routes of a controller start with",
+    "get" -> "Answers `GET` requests for this path",
+    "post" -> "Answers `POST` requests for this path",
+    "put" -> "Answers `PUT` requests for this path",
+    "patch" -> "Answers `PATCH` requests for this path",
+    "delete" -> "Answers `DELETE` requests for this path",
+    "header" -> "The parameter gets this header of the request",
+    "cookie" -> "The parameter gets this cookie of the request",
+    "test" -> "A test, which `jez test` runs",
+    "service" -> "`inject` creates it and passes it to the parameters that it fits"
+  )
+
   /** The annotations for an editor, only those for a place if that is known. */
   private[jez] def candidates(place: Option[Place] = None): List[Notes.Candidate] =
     known.toList.filter((_, places) => place.forall(places.contains)).map((name, _) => Notes.Candidate(name, Notes.Kind.Word, ""))

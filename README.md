@@ -18,6 +18,24 @@ fn main(): Unit = {
 }
 ```
 
+A web server takes a few lines:
+
+```scala
+import jez.http.*
+
+@service @path("/teas")
+class Teas extends Controller {
+  @get("/{name}")
+  fn price(name: String): Double+ = Map("mint" -> 4.5, "rooibos" -> 5.0).get(name)
+}
+
+fn main(): Result[Unit, Error] = {
+  vl server = Server(port = 8080)
+  server.add(inject[List[Controller]]())
+  server.run()
+}
+```
+
 jez is still being built. [What works today](https://jez-lang.github.io/jez/start/status/) has the whole list, and the compiler reports everything that can't run yet.
 
 ## What it has
@@ -25,9 +43,13 @@ jez is still being built. [What works today](https://jez-lang.github.io/jez/star
 - **Types:** records, enums, classes, traits, generics, `match` that must cover every case, `Result` and optional values instead of exceptions and `null`
 - **Numbers:** signed and unsigned from 8 bits, `Decimal` with 38 digits, and checks for overflow in development builds
 - **Collections:** `List`, `Vector`, `Map`, `Set`, sorted and changeable versions, graphs, and `Dataset` for tables that are larger than memory
-- **Several threads:** `Future`, `Shared`, `Channel` and `xs.parallel`. The compiler rejects programs in which two threads could change the same data.
+- **Several threads:** `Future`, `Shared`, `Channel`, `xs.parallel` and streams. The compiler rejects programs in which two threads could change the same data.
+- **Web:** servers and clients for HTTP/1.1 and HTTP/2, with controllers, https, WebSockets and OpenAPI
+- **Databases:** `jez.sql` with a driver for PostgreSQL, whose queries `jez sql check` compares with the database
+- **Services:** `@service` and `inject` create the parts of a program and pass them to each other, all decided by the compiler
 - **Formats:** JSON, YAML, HOCON, Avro and CSV
 - **Time, math and random numbers:** `jez.time`, `jez.math` and `jez.random`
+- **Tools:** projects, packages, tests, a formatter, and a language server for VS Code, Zed and other editors
 
 ## Build
 
@@ -66,13 +88,16 @@ jez new shop && cd shop
 jez add https://github.com/ann/money
 jez test
 jez run
+jez check --services          # show what `inject` creates
 ```
+
+`jez help` lists all commands.
 
 Without installing it, `sbt "run run fib.jez"` does the same as `jez run fib.jez`.
 
 Without `--release`, a whole number that gets too big stops the program. With it, the number wraps around.
 
-The folders [`editors/vscode`](editors/vscode) and [`editors/zed`](editors/zed) have extensions for VS Code and Zed, with errors, completion, rename and fixes while you type. [Editors](https://jez-lang.github.io/jez/start/editors/) tells how to install them. `jez format` writes the files of a project in one style.
+The folders [`editors/vscode`](editors/vscode) and [`editors/zed`](editors/zed) have extensions for VS Code and Zed, with errors, completion, rename and fixes while you type. After changing the compiler, `sbt install` also updates the language server that they start. [Editors](https://jez-lang.github.io/jez/start/editors/) tells how to install them. `jez format` writes the files of a project in one style.
 
 ## Documentation
 
@@ -88,10 +113,12 @@ A source file goes through these steps, joined together in `src/main/scala/jez/C
 
 - `Loader.scala`: finds the other files that the program uses
 - `jez/syntax`: the lexer and the parser, which build the syntax tree
-- `jez/typed`: looks up names, checks types and finds missing cases
+- `jez/typed`: looks up names, checks types and finds missing cases. It also writes the code for annotations, such as routes and services
 - `jez/lower`: turns jez's rules, such as those for overflow, into machine operations, and makes a copy of generic code for each type
-- `jez/core`: the internal program tree, a check that it is well formed, loops without needless index checks, functions that `?` can end, reference counting, and new data in the memory of old data
+- `jez/core`: the internal program tree, a check that it is well formed, loops without needless index checks, functions that `?` can end, reference counting, new data in the memory of old data, and parts of texts that need no copy
 - `jez/llvm`: LLVM text output and the call to `clang`
+
+`jez/lsp` is the language server, which uses the same steps up to the types.
 
 `src/main/resources/jez` holds the library. `library.jez` has the collections and their methods, written in jez itself. Packages that programs import have files of their own, such as `io.jez` for `jez.io`, and `packages.txt` lists them. A package can have several files. `core-math` has functions such as `sin` from [CORE-MATH](https://core-math.gitlabpages.inria.fr/), and `vector.c` those that go through a whole array with SIMD instructions. A program gets only those that it uses, and on x86-64 some of them twice, for processors with and without FMA. Both give the same results. The compiler reads only the packages that a program imports, and it checks and compiles only the functions that the program uses. Each function gets a copy for each lambda that it is called with, so `xs.map(_ + 1)` is as fast as a loop. Chains such as `xs.filter(_ > 0).map(_ * 2).sum` become one loop too, if nobody can notice. `sql/postgres.c` has PostgreSQL's protocol, and `SqlCode.scala` makes the code that turns a row into a record. The tests for it start servers in Docker, and are skipped without it. The other C files are linked into every program. They print and read numbers, take JSON apart, hand out memory, work with text and stop the program on an error.
 

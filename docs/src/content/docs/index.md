@@ -36,12 +36,8 @@ Large: Array(Rect(8.0, 9.0))
 
 ## How to read these pages
 
-jez is still being built. These pages describe the language as it has been decided, and the compiler doesn't handle all of it yet.
+jez is still being built. Everything on these pages works today: every change to jez compiles and runs the samples, and compares what they print with the output shown. [What works today](/jez/start/status/) lists all parts, and the few that are decided but still missing.
 
-- **A sample followed by its output** works today. Every change to jez compiles and runs these samples and compares what they print.
-- **A sample titled "Doesn't run yet"** shows decided syntax that the compiler still rejects.
-- **Pages marked "Planned"** in the menu are about parts that don't work yet.
-
-[What works today](/jez/start/status/) has the whole list.
+New here? Start with [your first program](/jez/start/first-program/), or see what a larger one looks like in the [web shop](/jez/language/services/#a-web-shop).
 
 Short samples leave out `main`. Put their code inside `fn main(): Unit = { ... }` to try them.

@@ -4,7 +4,7 @@ import scala.collection.mutable
 
 import jez.Loaded
 import jez.syntax.{Definition, Expr, LambdaParam, NamePlace, Names, Pattern, Source, SourceError, Span}
-import jez.typed.{DataType, FileValue, Library, Members, Notes, ObjectField, ProgramFile, Signature, Type, TypeParam, Typer, Variable}
+import jez.typed.{Annotations, DataType, FileValue, Library, Members, Notes, ObjectField, ProgramFile, Signature, Type, TypeParam, Typer, Variable}
 
 /** A definition by its place, so that it is the same in each check. */
 final case class Key(isLibrary: Boolean, start: Int)
@@ -141,7 +141,20 @@ final class Analysis(loaded: Loaded, marker: Option[Notes.Marker] = None):
     val all = family(key)
     references.filter(_.key.exists(all))
 
-  /** Where what a name stands for comes from: what `inject` gives a parameter, or the types that extend a trait. */
+  /** What a word of the language does that stands for no definition: an annotation or `inject`. */
+  def wordAt(source: Source, offset: Int): Option[(Span, String)] =
+    namesIn(source).filter(one => one.span.start <= offset && offset <= one.span.end).lastOption.flatMap { one =>
+      val found =
+        if one.isAnnotation then Annotations.meanings.get(one.name)
+        else
+          val calls = if one.name != "inject" then Nil else notes.injections.toList.filter(_.span.start == one.span.start)
+          calls.headOption.map(call => s"```\n${call.lines.mkString("\n")}\n```")
+      found.map(one.span -> _)
+    }
+
+  /** Where what a name stands for comes from: what `inject` gives a parameter, the types that extend a trait, or the
+    * methods that replace one.
+    */
   def implementationsOf(one: Reference): List[Span] =
     def nameOf(what: AnyRef) = placeOf(what).collect { case (key, span) if !key.isLibrary => span }
     val given_ = notes.injected.toList.filter(found => one.key.isDefined && keyOf(found.parameter) == one.key).map(_.source)
@@ -154,9 +167,18 @@ final class Analysis(loaded: Loaded, marker: Option[Notes.Marker] = None):
         notes.definitions.keySet.toArray.toList.collect {
           case other: DataType if (other ne data) && Members.ancestors(other.self).exists(_.definition eq data) => other
         }
+      case method: Signature if method.self.isDefined =>
+        val others = one.key.fold(Set.empty)(key => family(key) - key)
+        notes.definitions.keySet.toArray.toList.filter(what => what.isInstanceOf[Signature | ObjectField | Variable | FileValue] && keyOf(what).exists(others) && isBelow(what, method))
       case _ => Nil
     val definitions = (services ++ extending).flatMap(nameOf).sortBy(_.start)
     (definitions ++ passed).distinct
+
+  /** Whether something replaces `method`, and not the other way round. */
+  private def isBelow(what: AnyRef, method: Signature): Boolean = !(what match
+    case other: Signature => method.owner.exists(owner => other.owner.exists(above => Members.ancestors(owner.self).exists(_.definition eq above)))
+    case _                => false
+  )
 
   // What a name is
 

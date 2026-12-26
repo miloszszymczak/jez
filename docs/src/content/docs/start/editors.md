@@ -27,15 +27,20 @@ Choose **zed: install dev extension** in the command palette, and pick the folde
 
 Every editor that knows the Language Server Protocol can start `jez lsp`, which reads from its input and writes to its output.
 
+## A new version
+
+The language server is a part of the `jez` command. After you have [built](https://github.com/jez-lang/jez#build) a new version, choose **jez: Restart the language server** in the command palette of VS Code. In other editors, restart the language server or the editor.
+
 ## What the editor can do
 
 | | |
 | --- | --- |
 | Errors | In all files of the [project](/jez/start/projects/) while you type, also in those that no program uses yet. A file outside of a project is checked together with the files next to it. |
-| Types | Of the name under the pointer, with the comment above its definition |
+| Types | Of the name under the pointer, with the comment above its definition. On an annotation, what it does, and on `inject`, what it creates |
 | Go to definition | Also into the library |
-| Go to implementations | From a trait to what extends it, and from a parameter of a [service](/jez/language/services/) to what `inject` gives it |
+| Go to implementations | From a trait to what extends it, from a method to those that replace it, and from a parameter of a [service](/jez/language/services/) to what `inject` gives it |
 | References | In all files of the project |
+| Symbols | The definitions in a file, or all in the project by a part of their name |
 | Completion | Names, members, cases, packages, and annotations behind `@` |
 | Arguments | The parameters of a call while you write it |
 | Rename | Everywhere, with the methods that replace each other. It refuses names that would then mean something else. |

@@ -142,6 +142,17 @@ class LanguageServerSuite extends munit.FunSuite:
     assertEquals(names(editor.request("textDocument/documentSymbol", editor.document("src/main.jez")).toOption.get.items), "User(greeting) Color(Red Mixed) main")
   }
 
+  editor.test("symbols of the whole project") { editor =>
+    project(editor)
+    def found(query: String) = editor.request("workspace/symbol", obj("query" -> query)).toOption.get.items.toList.map { one =>
+      s"${one("containerName").text.fold("")(_ + ".")}${one("name").text.get} ${one("location")("uri").text.get.split('/').last}:${editor.place(one("location")("range"))}"
+    }
+    assertEquals(found("order"), List("Order orders.jez:1:8"))
+    assertEquals(found("grt"), List("User.greeting main.jez:6:6"))
+    assertEquals(found("").length, 8)
+    assertEquals(found("xyz"), Nil)
+  }
+
   /** The names that a completion offers at `|`, with some of `wanted`. */
   private def offered(editor: Editor, text: String, wanted: String*): String =
     editor.change("src/main.jez", text)
@@ -205,6 +216,23 @@ class LanguageServerSuite extends munit.FunSuite:
     assertEquals(targets("[Mailer], sett").take(1), List("src/main.jez:9:31"))
     assertEquals(targets("Settings, retr"), Nil)
     assertEquals(targets("App(mailer: Mai"), List(smtp, fake))
+    assertEquals(targets("mailer.se"), List("src/mail/smtp.jez:4:52", "test/app.jez:2:32"))
+    assertEquals(hover(editor, "src/main.jez", after(main, "@serv")), "`inject` creates it and passes it to the parameters that it fits")
+    assertEquals(
+      hover(editor, "src/main.jez", after(main, "= inj")).replace(editor.folder.toString + "/", ""),
+      """|```
+         |inject[App]
+         |  1. Smtp (src/mail/smtp.jez:3:1)
+         |       settings: Settings = the passed Settings
+         |  2. clock (src/main.jez:3:1), a function for a Clock
+         |       mailer: Mailer = Smtp
+         |  3. App (src/main.jez:5:1)
+         |       mailer: Mailer = Smtp
+         |       clock: Clock = clock
+         |       all: List[Mailer] = Smtp
+         |       settings: Settings = the passed Settings
+         |       retries: Int = the default value, because nothing else fits""".stripMargin
+    )
     // Without an answer to which one, both are worth a look.
     editor.change("src/main.jez", main + "@service\nclass Other extends Mailer { fn send(to: String): Unit = () }\n")
     assertEquals(targets("class App(mail"), List(smtp, "src/main.jez:11:7", passed))

@@ -27,6 +27,6 @@ Links between pages start with `/jez/`, as in `/jez/language/basics/`, because G
 | `jez title="shop/orders/Order.jez"` | The next sample can import this file. The title needs a folder. |
 | `jez title="Doesn't run yet"` | The compiler rejects the sample. Add `not-parsed` if the parser does too. |
 
-When a new part of jez makes a "Doesn't run yet" sample work, the check fails. Remove the title, add the output, and update `start/status.md` and the "Planned" marks in the page and the menu.
+When a new part of jez makes a "Doesn't run yet" sample work, the check fails. Remove the title, add the output, and update `start/status.md`.
 
 Samples with the address `postgres://me:secret@localhost/shop` run with a PostgreSQL in Docker. Without Docker, they are skipped.

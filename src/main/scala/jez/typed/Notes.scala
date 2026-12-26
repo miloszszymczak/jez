@@ -30,6 +30,9 @@ private[jez] final class Notes(val marker: Option[Notes.Marker] = None, onlyDefi
   val missingCases: ListBuffer[Missing] = ListBuffer.empty
   val missingMethods: ListBuffer[Missing] = ListBuffer.empty
 
+  /** What each call of `inject` creates. */
+  val injections: ListBuffer[Injection] = ListBuffer.empty
+
   /** What the parameters of services get from calls of `inject`. */
   val injected: ListBuffer[Injected] = ListBuffer.empty
 

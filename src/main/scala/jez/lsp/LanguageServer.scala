@@ -138,7 +138,9 @@ final class LanguageServer(input: InputStream, output: OutputStream, pause: Int 
       case "shutdown" =>
         hasStopped = true
         Json.Null
-      case "textDocument/hover"             => at(file, params)(hover)
+      case "textDocument/hover" =>
+        val shown = at(file, params)(hover)
+        if shown == Json.Null then hoverOfWord(file, params) else shown
       case "textDocument/definition"        => at(file, params)(definition)
       case "textDocument/implementation"    => at(file, params)((analysis, one) => of(analysis.implementationsOf(one).map(location(analysis, _))))
       case "textDocument/documentHighlight" => at(file, params)((analysis, one) => of(referencesIn(analysis, one, Some(file)).map(r => obj("range" -> rangeOf(analysis, r.place)))))
@@ -146,6 +148,7 @@ final class LanguageServer(input: InputStream, output: OutputStream, pause: Int 
         val withDefinition = params("context")("includeDeclaration").bool.getOrElse(true)
         at(file, params)((analysis, one) => of(referencesIn(analysis, one, None).filter(r => withDefinition || !r.isDefinition).map(r => location(analysis, r.place))))
       case "textDocument/documentSymbol"    => symbols(file)
+      case "workspace/symbol"               => symbolsWith(params("query").text.getOrElse(""))
       case "textDocument/completion"        => completion(file, params)
       case "textDocument/signatureHelp"     => signatureHelp(file, params)
       case "textDocument/prepareRename" =>
@@ -172,6 +175,7 @@ final class LanguageServer(input: InputStream, output: OutputStream, pause: Int 
     "referencesProvider" -> true,
     "documentHighlightProvider" -> true,
     "documentSymbolProvider" -> true,
+    "workspaceSymbolProvider" -> true,
     "completionProvider" -> obj("triggerCharacters" -> of(List(".", "@"))),
     "signatureHelpProvider" -> obj("triggerCharacters" -> of(List("(", ","))),
     "renameProvider" -> obj("prepareProvider" -> true),
@@ -250,6 +254,12 @@ final class LanguageServer(input: InputStream, output: OutputStream, pause: Int 
       obj("contents" -> obj("kind" -> "markdown", "value" -> text), "range" -> rangeOf(analysis, one.place))
     }
 
+  /** What an annotation means, or what a call of `inject` creates. */
+  private def hoverOfWord(file: Path, params: Json): Json =
+    val analysis = analysisOf(file)
+    val found = sourceOf(analysis, file).flatMap(source => analysis.wordAt(source, source.start + offsetIn(source.text, params("position"))))
+    found.fold(Json.Null)((span, text) => obj("contents" -> obj("kind" -> "markdown", "value" -> text), "range" -> rangeOf(analysis, span)))
+
   private def definition(analysis: Analysis, one: Reference): Json =
     analysis.definitionOf(one.what).fold(Json.Null) { (source, name, _, isLibrary) =>
       if isLibrary then obj("uri" -> libraryFile(source).toUri.toString, "range" -> rangeIn(source, name)) else location(analysis, name)
@@ -274,6 +284,21 @@ final class LanguageServer(input: InputStream, output: OutputStream, pause: Int 
   private def edited(analysis: Analysis, edits: List[(Span, String)]): Json =
     val byFile = edits.groupBy((span, _) => analysis.sourceAt(span.start))
     obj("changes" -> Json.Object(byFile.toVector.map((source, some) => uriOf(source.name) -> of(some.map((span, text) => obj("range" -> rangeIn(source, span), "newText" -> text))))))
+
+  /** The definitions of the project whose names have the letters of `query`, in their order. */
+  private def symbolsWith(query: String): Json =
+    val wanted = query.toLowerCase
+    def fits(name: String) =
+      val rest = name.toLowerCase.iterator
+      wanted.forall(letter => rest.contains(letter))
+    def all(file: Path, some: Seq[Json], around: Option[String]): Seq[Json] = some.flatMap { one =>
+      val name = one("name").text.getOrElse("")
+      val own = obj(Seq[(String, Json)]("name" -> name, "kind" -> one("kind"), "location" -> obj("uri" -> file.toUri.toString, "range" -> one("selectionRange"))) ++ around.map("containerName" -> Json.Text(_))*)
+      (if fits(name) then Seq(own) else Nil) ++ all(file, one("children").items, Some(name))
+    }
+    workspace.opened.keys.filter(_.toString.endsWith(".jez")).lastOption.fold(of(Nil)) { file =>
+      of(analysisOf(file).sources.toList.map(source => absolute(source.name)).filter(Files.exists(_)).flatMap(file => all(file, symbols(file).items.toList, None)))
+    }
 
   private def symbols(file: Path): Json =
     val analysis = analysisOf(file)

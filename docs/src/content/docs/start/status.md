@@ -16,7 +16,7 @@ For most of the syntax that isn't built yet, the compiler says that it "can't be
 | [Loops](/jez/language/loops/) | `for`, `while`, ranges, `yield` | |
 | [Errors and missing values](/jez/language/errors/) | `User+`, `Result`, `?`, loops over them, their methods, `Error` | |
 | [Files and packages](/jez/language/files-and-packages/) | Imports of definitions, whole packages and what is in types | |
-| [Projects](/jez/start/projects/) | `project.jp`, `jez new`, `run`, `build`, `check` and `test` | |
+| [Projects](/jez/start/projects/) | `project.jp`, `jez new`, `run`, `build`, `check` and `test`, `jez check --services`, reports on loops with `jez build --report` | |
 | [Packages of others](/jez/start/packages/) | From Git and folders, with a lock file, and from an index | The index at [`jez-lang/index`](https://github.com/jez-lang/index) has no packages yet |
 | [Tests](/jez/start/tests/) | `@test`, `check`, `given`, `when`, `then` | |
 | [Editors](/jez/start/editors/) | `jez lsp` with extensions for VS Code and Zed, `jez format` | The extensions aren't in the stores of the editors yet |
@@ -33,7 +33,7 @@ For most of the syntax that isn't built yet, the compiler says that it "can't be
 | [JSON](/jez/library/json/) | `toJson`, `Json.read`, `Json.parse`, all mistakes at once, bytes, reaching in with dots, changes, schemas, JSON Pointer, JSONPath, patches, reading and writing piece by piece | |
 | [YAML](/jez/library/yaml/) | `Yaml.read`, `Yaml.parse`, several documents, `toYaml`, `YamlDocument`, which keeps comments and layout | |
 | [HOCON](/jez/library/hocon/) | `Hocon.load`, `Hocon.read`, `Hocon.parse`, includes, references, `toHocon`, `HoconDocument`, which keeps comments and layout | |
-| [Avro](/jez/library/avro/) | Schemas from types, `Dataset.readAvro`, `writeAvro`, changed schemas, `toAvro`, messages with a fingerprint | The schema registry and remote calls, which need HTTP |
+| [Avro](/jez/library/avro/) | Schemas from types, `Dataset.readAvro`, `writeAvro`, changed schemas, `toAvro`, messages with a fingerprint | The schema registry and remote calls |
 | [Concurrency](/jez/library/concurrency/) | `Future`, `await`, time limits, cancelling, `sleep`, `Shared`, `Channel`, `xs.parallel` | |
 | [Streams](/jez/library/streams/) | `jez.stream`: `Stream` with steps, several things at once, errors, time limits, and `Topic` for many readers | |
 | [Network](/jez/library/network/) | `jez.net`: connections over TCP, listeners, time limits, TLS | |
