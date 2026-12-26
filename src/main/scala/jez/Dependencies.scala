@@ -34,6 +34,9 @@ final class Modules(project: Project, packages: Map[String, Modules.Module]):
         case name :: rest if packages.contains(name) && name.nonEmpty => Packages.in(List(packages(name).source)).files(rest)
         case _                                                         => own.files(path)
 
+      override def folders: List[List[String]] = Project.files(project.source).map(_._2).distinct
+      override def isTest(name: String): Boolean = Path.of(name).toAbsolutePath.normalize.startsWith(project.test.toAbsolutePath.normalize)
+
       override def pathFor(from: List[String], path: List[String]): List[String] =
         val module = from.headOption.filter(packages.contains).getOrElse("")
         def start(name: String) = if name.isEmpty then Nil else List(name)

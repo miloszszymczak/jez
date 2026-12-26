@@ -1480,7 +1480,7 @@ private final class Bodies(
         else
           val (setups, values) = args.map((value, span) => { val (setup, read) = named(value); (setup, (read, span)) }).unzip
           val services = typer.shared.services.toList.sortBy(service => (service.file, service.span.start))
-          Services(services, errors, convert(_, _).isDefined, (value, tpe, span) => convert(value, tpe).map(checkCopy(_, span))).inject(needed, values, call.span) match
+          Services(services, errors, convert(_, _).isDefined, (value, tpe, span) => convert(value, tpe).map(checkCopy(_, span)), typer.takes).inject(needed, values, call.span) match
             case Some((steps, value, injection)) =>
               typer.shared.injections += injection
               if setups.forall(_.isEmpty) && steps.isEmpty then value else Expr.Block(setups.flatten ++ steps, value)

@@ -1,6 +1,8 @@
 package jez
 
 import java.nio.charset.StandardCharsets.UTF_8
+import java.io.IOException
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.{Files, InvalidPathException, Path}
 
 import scala.annotation.unused
@@ -9,7 +11,7 @@ import scala.collection.mutable.ListBuffer
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 
-import jez.syntax.{Import, ImportSelector, Node, Parser, Source, SourceError, SourceFile, Sources, Span, TextPiece}
+import jez.syntax.{Annotation, Expr, Import, ImportSelector, Node, Parser, Source, SourceError, SourceFile, Sources, Span, TextPiece}
 import jez.typed.{Library, ProgramFile, TypeImport, UnreadFile}
 
 /** Where a program finds its other files. */
@@ -20,13 +22,30 @@ trait Packages:
   /** What a path in an import stands for in a file of the package `from`. Packages of other projects have names of their own. */
   def pathFor(@unused from: List[String], path: List[String]): List[String] = path
 
+  /** The packages of the program itself, where `inject` looks for services. */
+  def folders: List[List[String]] = Nil
+
+  /** Whether a file with this name belongs to the tests of the program. */
+  def isTest(@unused name: String): Boolean = false
+
 object Packages:
   /** For a program in a single file. */
   val none: Packages = _ => Nil
 
   /** The folder of the main file, and those below it. */
-  def around(main: Path, read: Path => String = read): Packages = path =>
-    filesIn(Option(main.getParent).getOrElse(Path.of("")), path).filter(!Files.isSameFile(_, main)).map(file => file.toString -> read(file))
+  def around(main: Path, read: Path => String = read): Packages = new Packages:
+    private val root = Option(main.getParent).getOrElse(Path.of(""))
+    def files(path: List[String]): List[(String, String)] = filesIn(root, path).filter(!Files.isSameFile(_, main)).map(file => file.toString -> read(file))
+    override def folders: List[List[String]] = below(root, Nil)
+
+  /** The folders that can be packages. Another project is none, and neither is a folder that nobody may read. */
+  private def below(folder: Path, path: List[String]): List[List[String]] =
+    val folders = try Using.resource(Files.list(folder))(_.iterator.asScala.toList) catch case _: IOException => Nil
+    path :: folders.sorted.flatMap { one =>
+      val name = one.getFileName.toString
+      val isPackage = name.matches("[\\p{L}_][\\p{L}\\p{Nd}_]*") && Files.isDirectory(one, NOFOLLOW_LINKS) && !Files.exists(one.resolve(Project.fileName))
+      if isPackage then below(one, path :+ name) else Nil
+    }
 
   /** Several folders, whose files belong together if they have the same path. An editor can have newer texts of them. */
   def in(roots: List[Path], read: Path => String = read): Packages = path =>
@@ -49,7 +68,8 @@ final case class Loaded(sources: Sources, all: List[ProgramFile], errors: List[S
 
 /** Finds the files that a program needs. From a package, it takes only those
   * that define a name which the program mentions, so a folder can hold several
-  * programs that have nothing to do with each other.
+  * programs that have nothing to do with each other. Only for a program that
+  * calls `inject`, it also takes all files with `@service`.
   */
 object Loader:
   /** `path` is the package of the main file. */
@@ -74,16 +94,41 @@ object Loader:
     visit(file)
     found.toSet
 
+  private def exists(part: Any)(isRight: PartialFunction[Any, Boolean]): Boolean =
+    isRight.applyOrElse(part, _ => false) || (part match
+      case parts: Iterable[?] => parts.exists(exists(_)(isRight))
+      case part: Product      => part.productIterator.exists(exists(_)(isRight))
+      case _                  => false
+    )
+
+  /** Whether some code has `inject[...]` in it. */
+  private def injects(file: SourceFile): Boolean = exists(file) { case Expr.Brackets(Expr.Name("inject"), _, _) => true }
+
+  private def services(part: Any): Int = part match
+    case Annotation("service", _) => 1
+    case parts: Iterable[?]       => parts.iterator.map(services).sum
+    case part: Product            => part.productIterator.map(services).sum
+    case _                        => 0
+
 private final class Loader(packages: Packages, recovers: Boolean = false):
   import Loader.*
 
   private final class File(val source: Source, val path: List[String]):
-    val tree: Either[SourceError, SourceFile] = parse(source).map { tree =>
-      tree.copy(statements = tree.statements.map {
-        case one: Import => located(one, path)
-        case other       => other
-      })(using tree.span)
-    }
+    val tree: Either[SourceError, SourceFile] = parse(source).map(withPaths)
+
+    private def withPaths(tree: SourceFile): SourceFile = tree.copy(statements = tree.statements.map {
+      case one: Import => located(one, path)
+      case other       => other
+    })(using tree.span)
+
+    /** What can be read of a file with a syntax error. */
+    lazy val readable: SourceFile = tree.getOrElse(withPaths(Parser.recover(source.text, source.start).tree))
+
+    private def writtenServices = "@\\s*service\\b".r.findAllIn(source.text).length
+    def hasServices: Boolean = writtenServices > 0 && (tree.isLeft || services(readable) > 0)
+
+    /** Whether a syntax error hides that there is a service. */
+    def losesServices: Boolean = tree.isLeft && services(readable) < writtenServices
     val defined: Map[String, Boolean] = tree.fold(_ => Map.empty, _.definitions)
 
     private val extensionMethods: Map[String, Boolean] = tree.fold(_ => Map.empty, _.extensionMethods)
@@ -148,25 +193,47 @@ private final class Loader(packages: Packages, recovers: Boolean = false):
     val needed = mutable.LinkedHashSet.from(start)
     val waiting = mutable.Queue.from(start)
     val result = ListBuffer.empty[ProgramFile]
-    while waiting.nonEmpty do
+    val looked = ListBuffer.empty[(File, Set[String], List[File])]
+    val usedBy = mutable.Map.empty[File, List[File]].withDefaultValue(Nil)
+
+    /** With `isExtra`, only `inject` can need these files. Until it does, their mistakes don't matter. */
+    def look(isExtra: Boolean): Unit = while waiting.nonEmpty do
       val file = waiting.dequeue()
-      file.tree match
-        case Left(error) => errors += error
-        case Right(tree) =>
-          val imports = tree.statements.collect { case one: Import => one }
-          val byName = imports.flatMap(imported(_, file.path))
-          val (fromPackages, fromTypes) = imports.partitionMap(one => typeOf(one, file.path).toRight(one))
-          val whole = fromPackages.flatMap(one => one.selectors.collect { case ImportSelector.Named(name) => (name, one.path :+ name); case ImportSelector.Renamed(name, alias) => (alias, one.path :+ name) })
-            .filter((_, path) => isPackage(path) && !offersAny(path.init, path.last, file.path))
-          val open = file.path :: whole.map(_._2) ++ fromPackages.filter(_.selectors.exists(_.isInstanceOf[ImportSelector.All])).map(_.path)
-          val candidates = open.distinct.filterNot(_.headOption.contains("jez")).flatMap(filesIn).filter(_ ne file)
-          val names = mentions(tree) -- file.defined.keys
-          val byMention = candidates.filter(other => names.exists(other.offers(_, file.path)))
-          for other <- byName ++ byMention if needed.add(other) do waiting += other
-          val unread = candidates.flatMap(other => other.tree.left.toOption.map(UnreadFile(other.source.text, _)))
-          result += ProgramFile(tree, file.source.name, file.path, unread, packages = whole.toMap, fromTypes = fromTypes, source = Some(file.source))
+      val before = errors.length
+      for error <- file.tree.left do errors += error
+      for tree <- if isExtra then Some(file.readable) else file.tree.toOption do
+        val imports = tree.statements.collect { case one: Import => one }
+        val byName = imports.flatMap(imported(_, file.path))
+        val (fromPackages, fromTypes) = imports.partitionMap(one => typeOf(one, file.path).toRight(one))
+        val whole = fromPackages.flatMap(one => one.selectors.collect { case ImportSelector.Named(name) => (name, one.path :+ name); case ImportSelector.Renamed(name, alias) => (alias, one.path :+ name) })
+          .filter((_, path) => isPackage(path) && !offersAny(path.init, path.last, file.path))
+        val open = file.path :: whole.map(_._2) ++ fromPackages.filter(_.selectors.exists(_.isInstanceOf[ImportSelector.All])).map(_.path)
+        val candidates = open.distinct.filterNot(_.headOption.contains("jez")).flatMap(filesIn).filter(_ ne file)
+        val names = mentions(tree) -- file.defined.keys
+        val byMention = candidates.filter(other => names.exists(other.offers(_, file.path)))
+        for other <- byName ++ byMention if needed.add(other) do waiting += other
+        val unread = candidates.flatMap(other => other.tree.left.toOption.map(UnreadFile(other.source.text, _)))
+        looked += ((file, names ++ imports.flatMap(_.selectors.flatMap(nameIn)), (candidates ++ imports.filterNot(one => isLibrary(one.path)).flatMap(one => filesIn(one.path))).distinct))
+        usedBy(file) = byName ++ byMention
+        val problems = Option.when(isExtra)(errors.drop(before).toList)
+        if isExtra then errors.dropRightInPlace(errors.length - before)
+        result += ProgramFile(tree, file.source.name, file.path, unread, packages = whole.toMap, fromTypes = fromTypes, source = Some(file.source), isTest = packages.isTest(file.source.name), extra = problems)
+
+    look(isExtra = false)
+    if looked.exists((file, names, _) => names("inject") && injects(file.readable) && !usedBy(file).exists(_.defines("inject", file.path))) then
+      val withServices = packages.folders.flatMap(filesIn).filter(file => file.hasServices && !packages.isTest(file.source.name))
+      for file <- withServices if needed.add(file) do waiting += file
+      look(isExtra = !recovers)
+      // Otherwise, a list would miss a service without a word about it.
+      if !recovers then for file <- withServices if file.losesServices; error <- file.tree.left do errors += error
+      // A name in a file with a syntax error is only known now.
+      val unreadable = looked.toList.map(_._1).filter(_.tree.isLeft)
+      if unreadable.nonEmpty then
+        for (file, names, candidates) <- looked do
+          usedBy(file) ++= unreadable.filter(other => (other ne file) && candidates.contains(other) && other.readable.definitions.keys.exists(names))
+    val uses = usedBy.map((file, others) => file.source.start -> others.map(_.source.start).distinct)
     val found = errors.toList.distinct.sortBy(_.span.start)
-    Loaded(Sources(sources.toList), result.toList, found, broken.toList, isIncomplete)
+    Loaded(Sources(sources.toList), result.toList.map(one => one.copy(uses = uses(one.source.get.start))), found, broken.toList, isIncomplete)
 
   private def isLibrary(path: List[String]): Boolean = path.headOption.contains("jez")
 

@@ -9,7 +9,9 @@ import jez.syntax.{Definition, Import, ImportSelector, Lifting, LocalType, Modif
 /** A source file of a program. `path` is its package. `unread` are files that it
   * could use, but that have a syntax error. `localTypes` came out of functions
   * and other types. `packages` are those that it imports as a whole, by the
-  * names that it gives them.
+  * names that it gives them. `uses` are the starts of the files that it needs.
+  * `extra` is set for a file that is only here because it has services. Its
+  * errors, and those in `extra`, only matter if `inject` takes one of them.
   */
 final case class ProgramFile(
     tree: SourceFile,
@@ -19,7 +21,10 @@ final case class ProgramFile(
     localTypes: List[LocalType] = Nil,
     packages: Map[String, List[String]] = Map.empty,
     fromTypes: List[TypeImport] = Nil,
-    source: Option[Source] = None
+    source: Option[Source] = None,
+    uses: List[Int] = Nil,
+    isTest: Boolean = false,
+    extra: Option[List[SourceError]] = None
 ):
   /** The imports of definitions in packages. */
   def imports: List[Import] =
@@ -100,10 +105,26 @@ object Typer:
     }
     val typers = lifted.zipWithIndex.map((file, index) => Typer(file, isMain = index == 0, shared, Some(Library.standard)))
     define(typers, shared)
-    before(typers)
     val found = finish(typers.head)
-    val imported = files.flatMap(file => file.imports.map(_.path) ++ file.packages.values ++ file.fromTypes.map(_.path)).filter(_.headOption.contains("jez")).distinct
-    if shared.errors.count == 0 then Right((found, imported, shared.errors.all)) else Left(shared.errors.all)
+    val (kept, others) = needed(typers, shared)
+    before(kept)
+    val problems = kept.flatMap(_.file.extra).flatten
+    val errors = if problems.nonEmpty then problems.sortBy(_.span.start) else shared.errors.all.filterNot(error => others.exists(_.file.source.exists(_.holds(error.span))))
+    val imported = kept.map(_.file).flatMap(file => file.imports.map(_.path) ++ file.packages.values ++ file.fromTypes.map(_.path)).filter(_.headOption.contains("jez")).distinct
+    if errors.isEmpty then Right((found, imported, errors)) else Left(errors)
+
+  /** The files that the program needs, and those that are only here because they have services which `inject` didn't take. */
+  private def needed(typers: List[Typer], shared: Shared): (List[Typer], List[Typer]) =
+    val (extra, others) = typers.partition(_.file.extra.isDefined)
+    if extra.isEmpty then (typers, Nil)
+    else
+      def startOf(typer: Typer) = typer.file.source.fold(0)(_.start)
+      val taken = shared.taken.toList.groupMap(_._1)(_._2.source)
+      val uses = typers.map(typer => startOf(typer) -> (typer.file.uses ++ taken.getOrElse(startOf(typer), Nil))).toMap
+      val found = scala.collection.mutable.Set.empty[Int]
+      def visit(start: Int): Unit = if found.add(start) then uses.getOrElse(start, Nil).foreach(visit)
+      others.foreach(typer => visit(startOf(typer)))
+      typers.partition(typer => found(startOf(typer)))
 
   /** Checks files of the library, which can use what is in `others`. The file
     * without a package fills in the definitions of `DataType`. The code of most
@@ -164,6 +185,9 @@ object Typer:
 
     /** The types with `@service`. */
     val services = ListBuffer.empty[Service]
+
+    /** The services that `inject` takes, with the start of the file that calls it. */
+    val taken = ListBuffer.empty[(Int, Service)]
 
     /** What the calls of `inject` create, which `jez check --services` shows. */
     val injections = ListBuffer.empty[Injection]
@@ -830,6 +854,9 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
           errors.report(s"${arg.show} doesn't extend ${needed.show}, which '${param.name}' requires", span)
     }
 
+  /** Notes that this file needs a service. */
+  def takes(service: Service): Unit = shared.taken += file.source.fold(0)(_.start) -> service
+
   /** Runs a check once every open type is known. */
   def whenKnown(check: => Unit): Unit = atEnd += (() => check)
 
@@ -854,8 +881,9 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
     Annotations(errors).read(data, source.annotations, data.cases.zip(source.cases).map((made, one) => (made, one.annotations, one.params.getOrElse(Nil))))
     for annotation <- source.annotations.find(_.name == "service") if (data.isClass || data.isObject) && data.typeParams.isEmpty do
       if Lifting.isLifted(source.name) then errors.report("a service has to stand outside of functions", annotation.span)
+      else if file.isTest then errors.report("a file in the test folder can't have services, because the tests would find two of everything. Pass the object to 'inject'", annotation.span)
       // What packages of others need is up to the program.
-      else if !file.path.headOption.exists(_.contains(jez.Dependencies.mark)) then shared.services += Service(data, placeOf(source.span), file.name, source.span)
+      else if !file.path.headOption.exists(_.contains(jez.Dependencies.mark)) then shared.services += Service(data, placeOf(source.span), file.name, source.span, file.source.fold(0)(_.start))
     if data.isClass then
       for one <- source.cases; param <- one.params.getOrElse(Nil) if param.kind == ParamKind.OnDemand do
         errors.report("a class parameter can't be evaluated only when used", param.span)

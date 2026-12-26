@@ -5,17 +5,17 @@ import scala.collection.mutable.ListBuffer
 
 import jez.syntax.Span
 
-/** A class or an object with `@service`. `place` is where it stands, such as `mail.jez:3:1`. */
-final case class Service(data: DataType, place: String, file: String, span: Span):
+/** A class or an object with `@service`. `place` is where it stands, such as `mail.jez:3:1`, and `source` the start of its file. */
+final case class Service(data: DataType, place: String, file: String, span: Span, source: Int):
   def shown: String = s"${data.name} ($place)"
 
 /** What a call of `inject` creates, for `jez check --services`. */
 final case class Injection(span: Span, lines: List[String])
 
 /** Writes the code for `inject[App](settings)`, which creates an `App` and the services that it needs. `fits` tells
-  * whether a value has a type or extends it, and `convert` makes it one of that type.
+  * whether a value has a type or extends it, and `convert` makes it one of that type. `take` gets all services that matter.
   */
-private final class Services(all: List[Service], errors: Errors, fits: (Expr, Type) => Boolean, convert: (Expr, Type, Span) => Option[Expr]):
+private final class Services(all: List[Service], errors: Errors, fits: (Expr, Type) => Boolean, convert: (Expr, Type, Span) => Option[Expr], take: Service => Unit):
   import Services.*
 
   /** `given_` are the values that were passed, each of them a variable or a fixed value. */
@@ -44,7 +44,9 @@ private final class Services(all: List[Service], errors: Errors, fits: (Expr, Ty
         None
       def twice(tpe: Type, passed: List[Int], services: List[Service]) =
         if passed.nonEmpty then wrong(s"one ${tpe.show}, but ${passed.length} passed values fit: ${listed(passed.map(typeOf))}. Pass only one of them")
-        else wrong(s"one ${tpe.show}, but ${services.length} services fit: ${listed(services.map(_.shown))}. Ask for one of these types, or pass one to 'inject'")
+        else
+          services.foreach(take)
+          wrong(s"one ${tpe.show}, but ${services.length} services fit: ${listed(services.map(_.shown))}. Ask for one of these types, or pass one to 'inject'")
 
       /** The one value that fits. The inner result is empty if there is none. */
       def one(tpe: Type): Option[Option[Expr]] =
@@ -103,6 +105,7 @@ private final class Services(all: List[Service], errors: Errors, fits: (Expr, Ty
 
     /** The service as this type. Nothing else can use the last one, so it needs no variable. */
     private def create(service: Service, tpe: Type, isLast: Boolean): Option[Expr] =
+      take(service)
       path.indexWhere(_._1 == service) match
         case -1 =>
           val value = made.getOrElse(service, {

@@ -1,6 +1,6 @@
 # Services
 
-Planned on 2026-12-26. Stages 1 and 2 are built, the others are not.
+Planned on 2026-12-26. Stages 1 to 3 are built, the others are not.
 
 A program names its parts with `@service`, and the compiler writes the code that creates them and passes them to each other. Nothing happens by name or by looking types up while the program runs: a part that is missing is an error of the compiler, and the finished program is the same as one wired by hand.
 
@@ -148,13 +148,21 @@ Stage 1 is useful without the others.
 ### Stage 2, on 2026-12-26
 
 - **`Services.scala`** picks and creates the services, and `ServicesSuite` has a test for each row and each error above, apart from those for `Shared` and functions. The Core of a call of `inject` is equal to that of the same code written by hand, in both kinds of build.
-- **Only files that the program mentions** are searched until stage 3. `jez check` and `jez check --services` in a project already read all files, so until then they can find more than `jez run`.
 - **Settled while building:**
   - A passed value that nothing needs is an error. Otherwise, a wrong type would go unnoticed where a service or a default value fits.
   - A `List` or `Vector` is one of services only if its elements are a trait, a class or an object. A `Vector[String]` without a value is an error and not empty.
   - A passed `List[Mailer]` goes to a parameter with this type as a whole, and an empty one too.
   - Classes with `@service` in functions are errors, and those in packages of others are ignored.
 - **Errors** stand at the call of `inject` and name the place of the service, because the same class can get everything in one call and not in another.
+
+### Stage 3, on 2026-12-26
+
+- **`Loader.scala`** first takes the files that the program mentions. If one of them has `inject[...]`, it also takes all others with `@service`, and what those mention.
+- **Mistakes** in such a file only count if `inject` takes one of its services, or if another file that counts needs it. This is decided after the types are known, so nothing is read twice.
+- **A syntax error** doesn't hide a service: the rest of the file is read as in the editor. If the error is in the service itself, so that its name or type can't be read, it always counts. Otherwise a `List` would miss a service without a word.
+- **Folders without a project:** hidden folders, other projects, links, and folders whose names can't be packages are left out. All programs in such a folder share their services, so two programs with a `Mailer` each need folders of their own, or a project.
+- **The test folder** can't have services. Tests find those of the project, and pass others to `inject`.
+- Checked with a small project on the command line: `run`, `check`, `check --services` and `test` find the same services.
 
 ## Left out for now
 

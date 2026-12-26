@@ -1,5 +1,7 @@
 package jez
 
+import java.nio.file.{Files, Path}
+
 import jez.lower.{BuildMode, Lowering}
 import jez.typed.Typer
 
@@ -7,8 +9,16 @@ import jez.typed.Typer
 class ServicesSuite extends ProgramChecks:
 
   /** The packages that these files make, whose names have their folders in them. */
-  private def folders(files: Seq[(String, String)]): Packages = path =>
-    files.toList.filter((name, _) => name.split('/').init.toList == path)
+  private def folders(all: Seq[(String, String)]): Packages = new Packages:
+    private def folderOf(name: String) = name.split('/').init.toList
+    def files(path: List[String]): List[(String, String)] = all.toList.filter((name, _) => folderOf(name) == path)
+    override def folders: List[List[String]] = Nil :: all.toList.map((name, _) => folderOf(name)).filter(_.nonEmpty).distinct
+    override def isTest(name: String): Boolean = name.startsWith("tests/")
+
+  private def inFolder[T](use: Path => T): T =
+    val folder = Files.createTempDirectory("jez-services")
+    try use(folder)
+    finally Files.walk(folder).sorted(java.util.Comparator.reverseOrder()).forEach(Files.delete(_))
 
   private def testFiles(name: String, main: String)(files: (String, String)*)(expected: String*)(using munit.Location): Unit =
     test(name) {
@@ -294,6 +304,108 @@ class ServicesSuite extends ProgramChecks:
     s"test.jez:6:10: $form",
     "test.jez:7:13: the values for 'inject' have no names. Their types say where they go"
   )
+
+  private def errorsOf(main: String, files: Seq[(String, String)]): List[String] =
+    Compiler().check("test.jez", main, folders(files), Nil).left.getOrElse("").split("\n\n").toList.map(_.linesIterator.nextOption().getOrElse(""))
+
+  private val steps =
+    """|trait Step { fn name: String }
+       |@service
+       |class Steps(all: List[Step], fast: Fast+) { fn names: String = "${all.map(s => s.name)} ${fast.isEmpty}" }
+       |trait Fast
+       |""".stripMargin
+  private val start = "import app.Steps\nfn main(): Unit = print(inject[Steps]().names)"
+
+  testFiles("services that nothing mentions", start)(
+    "app/steps.jez" -> steps,
+    "one/deep/first.jez" -> "import app.Step\nimport one.helper\n@service\nclass First extends Step { fn name: String = helper() }",
+    "one/helper.jez" -> "fn helper(): String = \"first\"",
+    "two/second.jez" -> "import app.Step\n@service\nobject Second extends Step { fn name: String = \"second\" }",
+    "two/broken.jez" -> "fn broken( = 1"
+  )("List(first, second) true")
+
+  testFiles("mistakes in services that nothing needs don't matter", start)(
+    "app/steps.jez" -> steps,
+    "one/a.jez" -> "import app.Step\n@service\nclass First extends Step { fn name: String = \"first\" }",
+    "one/type.jez" -> "import gone.Thing\nimport other.f\n@service\nclass Wrong(a: Missing) { fn x: Int = \"text\" + f() }",
+    "one/syntax.jez" -> "@service\nclass Unfinished { fn x: Int = ) }\nfn after(): Int = 1",
+    "one/calls.jez" -> "@service\nclass Caller { fn x: Int = { inject[Lost]().y; 1 } }",
+    "one/lost.jez" -> "@service\nclass Lost(n: Int) { fn y: Int = z }",
+    "other/f.jez" -> "fn f(): String = 1"
+  )("List(first) true")
+
+  test("error: mistakes in services that something needs") {
+    val first = "one/a.jez" -> "import app.Step\nimport other.f\n@service\nclass First extends Step { fn name: String = f() }"
+    val f = "other/f.jez" -> "fn f(): String = 1"
+    assertEquals(errorsOf(start, Seq("app/steps.jez" -> steps, first, f)), List("other/f.jez:1:18: expected String, found Int"))
+    val broken = "one/a.jez" -> "import app.Step\n@service\nclass First extends Step { fn name: String = ) }"
+    assertEquals(errorsOf(start, Seq("app/steps.jez" -> steps, broken)).map(_.takeWhile(_ != ' ')), List("one/a.jez:3:46:"))
+    val wrongImport = "one/a.jez" -> "import app.Step\nimport app.Gone\n@service\nclass First extends Step { fn name: String = \"a\" }"
+    assertEquals(errorsOf(start, Seq("app/steps.jez" -> steps, wrongImport)), List("one/a.jez:2:12: the package 'app' has no 'Gone'"))
+  }
+
+  test("error: a syntax error that hides a service") {
+    val broken = "one/a.jez" -> "import app.Step\n@service\nclass (First extends Step { fn name: String = \"a\" }"
+    assertEquals(errorsOf(start, Seq("app/steps.jez" -> steps, broken)).map(_.takeWhile(_ != ' ')), List("one/a.jez:3:7:"))
+  }
+
+  test("error: a name in a file with a syntax error and a service") {
+    val broken = "app/b.jez" -> "@service\nclass Other { fn x: Int = ) }\nfn helper(): Int = 1"
+    val main = "import app.{Steps, helper}\nfn main(): Unit = print(inject[Steps]().names + helper().toString)"
+    assertEquals(errorsOf(main, Seq("app/steps.jez" -> steps, broken)).map(_.takeWhile(_ != ' ')), List("app/b.jez:2:27:"))
+  }
+
+  test("two services in files that nothing mentions") {
+    val files = Seq(
+      "app/steps.jez" -> "trait Step\n@service\nclass App(step: Step)",
+      "b/two.jez" -> "import app.Step\n@service\nclass Two extends Step",
+      "a/one.jez" -> "import app.Step\n@service\nclass One extends Step"
+    )
+    assertEquals(
+      errorsOf("import app.App\nfn main(): Unit = { inject[App](); () }", files),
+      List("test.jez:2:21: 'step' of App (app/steps.jez:2:1) needs one Step, but 2 services fit: One (a/one.jez:2:1) and Two (b/two.jez:2:1). Ask for one of these types, or pass one to 'inject'")
+    )
+    // Without 'inject', nobody looks at them.
+    assertEquals(errorsOf("import app.App\nimport app.Step\nclass S extends Step\nfn main(): Unit = { App(S()); () }", files :+ ("c/x.jez" -> "@service class (")), List(""))
+    assertEquals(errorsOf("import app.App\nfn inject[T](n: Int): Int = n\nfn main(): Unit = print(inject[App](1))", files :+ ("c/x.jez" -> "@service class (")), List(""))
+  }
+
+  test("services and tests") {
+    val app = "app/steps.jez" -> "trait Step { fn name: String }\n@service\nclass App(step: Step) { fn show: String = step.name }"
+    val one = "app/one.jez" -> "@service\nclass One extends Step { fn name: String = \"one\" }"
+    val tests = "tests/app.jez" -> "import app.{App, Step}\nclass Fake extends Step { fn name: String = \"fake\" }\n@test\nfn fake(): Unit = check(inject[App](Fake()).show == \"fake\")\n@test\nfn real(): Unit = check(inject[App]().show == \"one\")"
+    val bad = "tests/bad.jez" -> "import app.Step\n@service\nclass Second extends Step { fn name: String = \"second\" }"
+    val files = Seq(app, one, tests)
+    inFolder { folder =>
+      val loaded = Loader.load("tests/app.jez", tests._2, folders(files :+ bad), List("tests"))
+      assertEquals(Compiler().compileTests(loaded, folder.resolve("a")).map(_.map(_.fullName)), Right(List("tests.fake", "tests.real")))
+      val all = Loader.loadAll(folders(files :+ bad), List(List("app"), List("tests")))
+      assertEquals(
+        Compiler().compileTests(all, folder.resolve("b")).left.map(_.linesIterator.next()),
+        Left("tests/bad.jez:2:1: a file in the test folder can't have services, because the tests would find two of everything. Pass the object to 'inject'")
+      )
+    }
+  }
+
+  test("a program in a folder without a project") {
+    inFolder { folder =>
+      def write(name: String, text: String) =
+        Files.createDirectories(folder.resolve(name).getParent)
+        Files.writeString(folder.resolve(name), text)
+      write("main.jez", start)
+      write("app/steps.jez", steps)
+      write("app/more/a.jez", "import app.Step\n@service\nclass A extends Step { fn name: String = \"a\" }")
+      write("b.jez", "import app.Step\n@service\nclass B extends Step { fn name: String = \"b\" }\nfn main(): Unit = print(1)")
+      write("not-a-package/c.jez", "@service class (")
+      write(".hidden/c.jez", "@service class (")
+      write("other/project.jp", "name = other")
+      write("other/c.jez", "@service class (")
+      val main = folder.resolve("main.jez")
+      val packages = Packages.around(main)
+      assertEquals(packages.folders, List(Nil, List("app"), List("app", "more")))
+      assertEquals(run(start, BuildMode.Release, packages).output, "List(a, b) true\n")
+    }
+  }
 
   test("jez check --services") {
     val source = mail +

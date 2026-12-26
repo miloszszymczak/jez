@@ -35,6 +35,7 @@ final case class SourceError(message: String, span: Span):
 final case class Source(name: String, text: String, start: Int):
   /** The first offset for the next file. The one in between belongs to the end of this file. */
   def next: Int = start + text.length + 1
+  def holds(span: Span): Boolean = start <= span.start && span.start < next
 
 /** The texts of a program, which tell where a span is. They are in the order of their offsets, with the main file first. */
 final class Sources(files: List[Source]):
