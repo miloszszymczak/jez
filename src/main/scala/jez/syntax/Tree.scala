@@ -17,7 +17,7 @@ final case class SourceFile(statements: List[Statement])(using val span: Span) e
       case Definition.Trait(modifiers, name, _, _, _)                         => name -> modifiers
       case Definition.Enum(modifiers, name, _, _, _, _)                        => name -> modifiers
       case Definition.Alias(modifiers, name, _, _)                            => name -> modifiers
-      case Definition.Object(modifiers, name, _, _)                           => name -> modifiers
+      case Definition.Object(modifiers, name, _, _, _)                        => name -> modifiers
     }
     val values = for case Definition.Value(modifiers, _, target, _, _) <- statements; name <- target.names if name != "main" yield name -> modifiers
     (found ++ values).map((name, modifiers) => name -> modifiers(Modifier.Private)).toMap
@@ -105,7 +105,7 @@ enum Definition extends Statement:
   case EnumCase(name: String, params: Option[List[Param]], annotations: List[Annotation] = Nil)(using val span: Span)
 
   /** A standalone `object Name`. */
-  case Object(modifiers: Set[Modifier], name: String, parents: List[Type], members: List[Statement])(using val span: Span)
+  case Object(modifiers: Set[Modifier], name: String, parents: List[Type], members: List[Statement], annotations: List[Annotation] = Nil)(using val span: Span)
 
   /** The unnamed `object` nested in a type. */
   case Companion(members: List[Statement])(using val span: Span)

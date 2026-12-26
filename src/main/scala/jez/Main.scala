@@ -48,6 +48,8 @@ object Main:
       |With 'jez build --report', it also says which loops it could make faster, and
       |what kept it from doing so with the others.
       |
+      |With 'jez check --services', it shows what each 'inject' creates, and from what.
+      |
       |Without --release, whole numbers that get too big stop the program.
       |With it, they wrap around.
       |
@@ -107,6 +109,11 @@ object Main:
       case List("run", file)                                     => withSource(file)(run(_, mode, others, own.contains("--memory")))
       case List("build", file) =>
         withSource(file)(build(_, mode, Path.of(Path.of(file).getFileName.toString.stripSuffix(".jez")).toAbsolutePath, own.contains("--report")))
+      case List("check", "--services") if mode == BuildMode.Development => withModules { (project, modules) =>
+        services(Loader.loadAll(modules.files(withTests = true), (Project.files(project.source) ++ Project.files(project.test)).map(_._2).distinct))
+      }
+      case List("check", "--services", file) if mode == BuildMode.Development =>
+        withSource(file)(one => services(Loader.load(one.name, one.text, one.packages, one.path)))
       case List("check", file) if mode == BuildMode.Development =>
         withSource(file)(one => finished(safely(Compiler().check(one.name, one.text, one.packages, one.path))))
       case List("tree", file) if mode == BuildMode.Development => withSource(file)(one => printTree(one.name, one.text))
@@ -244,6 +251,13 @@ object Main:
       finished(safely(Compiler().checkFiles(packages, files.map(_._2).distinct).flatMap { _ =>
         ofProgram.fold(Right(()))(one => Compiler().check(one.name, one.text, one.packages, one.path))
       }))
+
+  /** Prints what each call of `inject` creates. */
+  private def services(loaded: Loaded): Int = Compiler().injectionsIn(loaded) match
+    case Left(errors) => failure(errors)
+    case Right(all) =>
+      println(if all.isEmpty then "nothing calls 'inject'" else all.mkString("\n\n"))
+      0
 
   /** `name` is a file, or a part of the names of tests. */
   private def test(name: String, isSequential: Boolean)(using Access): Int =

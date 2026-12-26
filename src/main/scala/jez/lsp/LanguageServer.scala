@@ -288,7 +288,7 @@ final class LanguageServer(input: InputStream, output: OutputStream, pause: Int 
       case one @ Definition.Trait(_, name, _, _, inside)       => made(name, 11, one.span, inside)
       case one @ Definition.Enum(_, name, _, _, inside, _)     => made(name, 10, one.span, inside)
       case one @ Definition.EnumCase(name, _, _)               => made(name, 22, one.span, Nil)
-      case one @ Definition.Object(_, name, _, inside)         => made(name, 2, one.span, inside)
+      case one @ Definition.Object(_, name, _, inside, _)      => made(name, 2, one.span, inside)
       case one @ Definition.Alias(_, name, _, _)               => made(name, 26, one.span, Nil)
       case one: Definition.Extension                           => made(one.target.name, 3, one.span, one.members)
       case Definition.Companion(inside)                        => all(inside)

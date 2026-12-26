@@ -47,6 +47,11 @@ final class Compiler(
   /** Finds the queries for a database in these files. */
   def queriesIn(loaded: Loaded): Either[String, List[DatabaseQuery]] = loaded.files.flatMap(Typer.queriesIn).left.map(shown(_, loaded))
 
+  /** Tells what the calls of `inject` in these files create. */
+  def injectionsIn(loaded: Loaded): Either[String, List[String]] =
+    loaded.files.flatMap(Typer.injectionsIn).left.map(shown(_, loaded))
+      .map(_.map(one => (s"${loaded.sources.place(one.span)}: ${one.lines.head}" :: one.lines.tail).mkString("\n")))
+
   /** Makes an executable out of all tests in these files. With an index as its argument, it runs that one. */
   def compileTests(loaded: Loaded, executable: Path): Either[String, List[Test]] =
     for

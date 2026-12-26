@@ -63,6 +63,11 @@ object Typer:
     var all = List.empty[Typer]
     checked(files, _ => (), typers => all = typers).map(_ => all.headOption.fold(Nil)(_.shared.queries.toList.sortBy(_.span.start)))
 
+  /** Checks files too, and returns what their calls of `inject` create. */
+  def injectionsIn(files: List[ProgramFile]): Either[List[SourceError], List[Injection]] =
+    var all = List.empty[Typer]
+    checked(files, _ => (), typers => all = typers).map(_ => all.headOption.fold(Nil)(_.shared.injections.toList.sortBy(_.span.start)))
+
   /** Checks files that don't have to be a program. The result is one that does nothing, but has all their functions
     * and methods. Those with type parameters are there for `Int`, unless they need a certain trait.
     */
@@ -156,6 +161,12 @@ object Typer:
 
     /** The queries of the program, which `jez sql check` looks at. */
     val queries = ListBuffer.empty[DatabaseQuery]
+
+    /** The types with `@service`. */
+    val services = ListBuffer.empty[Service]
+
+    /** What the calls of `inject` create, which `jez check --services` shows. */
+    val injections = ListBuffer.empty[Injection]
 
     /** Runs the checks in `atEnd`, which can lead to others. */
     def finish(): Unit = while atEnd.nonEmpty do atEnd.remove(0)()
@@ -757,8 +768,8 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
         source(DataKind.Enum, name, typeParams, cases, parents, members, annotations)
       case Definition.Trait(_, name, typeParams, parents, members) =>
         source(DataKind.Trait, name, typeParams, Nil, parents, members)
-      case Definition.Object(_, name, parents, members) =>
-        val result = source(DataKind.Record, name, Nil, List(CaseSource(Lifting.shown(name), None, statement.span)), parents, members)
+      case Definition.Object(_, name, parents, members, annotations) =>
+        val result = source(DataKind.Record, name, Nil, List(CaseSource(Lifting.shown(name), None, statement.span)), parents, members, annotations)
         result.foreach(_.data.isObject = true)
         result
       case _ => None
@@ -841,6 +852,10 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
     }
     for notes <- notes; (made, one) <- data.cases.zip(source.cases) if data.isEnum do notes.define(made, one.name, one.span)
     Annotations(errors).read(data, source.annotations, data.cases.zip(source.cases).map((made, one) => (made, one.annotations, one.params.getOrElse(Nil))))
+    for annotation <- source.annotations.find(_.name == "service") if (data.isClass || data.isObject) && data.typeParams.isEmpty do
+      if Lifting.isLifted(source.name) then errors.report("a service has to stand outside of functions", annotation.span)
+      // What packages of others need is up to the program.
+      else if !file.path.headOption.exists(_.contains(jez.Dependencies.mark)) then shared.services += Service(data, placeOf(source.span), file.name, source.span)
     if data.isClass then
       for one <- source.cases; param <- one.params.getOrElse(Nil) if param.kind == ParamKind.OnDemand do
         errors.report("a class parameter can't be evaluated only when used", param.span)

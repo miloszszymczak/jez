@@ -82,6 +82,8 @@ private object Bodies:
   /** Stands for a function that gets a line of `then`. No source can have this name. */
   private val line = "line:"
 
+  private val injectForm = "'inject' needs the type to create, and in parentheses what the program itself creates, as in 'inject[App](settings)'"
+
   /** What only functions with `@test` can call. */
   private val inTests = Set("given", "when", "then", "check")
 
@@ -1255,7 +1257,7 @@ private final class Bodies(
         for notes <- typer.notes; one <- cases do notes.replacements += Notes.Replacement(s"Write $one", span, one.stripPrefix("'").stripSuffix("'"))
         invalid(s"'$name' needs the name of its enum here. Write ${cases.mkString(" or ")}", span)
     else
-      val message = if Bodies.inTests(name) then s"'$name' can only be called in a function with '@test'" else s"'$name' is not defined"
+      val message = if Bodies.inTests(name) then s"'$name' can only be called in a function with '@test'" else if name == "inject" then Bodies.injectForm else s"'$name' is not defined"
       typer.undefined(name, message, span)
       Expr.Invalid
 
@@ -1354,7 +1356,7 @@ private final class Bodies(
           case Some(_) => ownMethod.exists(_.signature.ownTypeParams.nonEmpty)
           case None =>
             val function = scope.owner.filter(_ => scope.self.isEmpty).flatMap(_.companion.get(name)).orElse(functions.get(name))
-            function.fold(!values.contains(name) && (types.contains(name) || name == "Bytes") || hint.exists(caseOf(_, name).isDefined) || scope.owner.exists(_.findCase(name).isDefined))(f => f.params.isDefined || f.ownTypeParams.nonEmpty)
+            function.fold(!values.contains(name) && (types.contains(name) || name == "Bytes" || name == "inject" && isFree(name, scope)) || hint.exists(caseOf(_, name).isDefined) || scope.owner.exists(_.findCase(name).isDefined))(f => f.params.isDefined || f.ownTypeParams.nonEmpty)
       }
     case syntax.Expr.Select(syntax.Expr.Name(typeName), _) if isTypeName(typeName, scope) => true
     case syntax.Expr.Select(target, name) =>
@@ -1381,6 +1383,7 @@ private final class Bodies(
           case List(syntax.Argument(None, window, false)) => Some(datasets.over(function, args, window, call.span, scope))
           case _                                          => Some(invalid("'over' takes one window", call.span))
       case syntax.Expr.Name(_) if typer.isLibrary => builtin(name, typeArgs, call, hint, scope)
+      case syntax.Expr.Name("inject") if isFree("inject", scope) => Some(injection(typeArgs, call, scope))
       case syntax.Expr.Name(_) if scope.test.isDefined && typeArgs.isEmpty => testCall(name, call, scope)
       case _                                      => None
     known.getOrElse(callFound(call, target, typeArgs, name, hint, scope))
@@ -1462,6 +1465,27 @@ private final class Bodies(
       case Meaning.Function(_, _, _) | Meaning.Create(_) =>
         errors.report(s"'$name' is called without parentheses", call.span)
         ignoreArguments(call.args, scope)
+
+  // Services
+
+  /** `inject[App](settings, database)` */
+  private def injection(typeArgs: Option[List[Type]], call: syntax.Expr.Call, scope: Scope): Expr =
+    val args = call.args.map(arg => (inference.completing(infer(arg.value, None, scope)), arg.value.span))
+    for arg <- call.args do
+      if arg.name.isDefined then errors.report("the values for 'inject' have no names. Their types say where they go", arg.span)
+      if arg.spread then errors.report("only a parameter with '*' takes an argument with '*'", arg.span)
+    typeArgs match
+      case Some(List(needed)) =>
+        if args.exists((value, _) => isUnknown(value)) || needed.known == Type.Unknown || call.args.exists(arg => arg.name.isDefined || arg.spread) then Expr.Invalid
+        else
+          val (setups, values) = args.map((value, span) => { val (setup, read) = named(value); (setup, (read, span)) }).unzip
+          val services = typer.shared.services.toList.sortBy(service => (service.file, service.span.start))
+          Services(services, errors, convert(_, _).isDefined, (value, tpe, span) => convert(value, tpe).map(checkCopy(_, span))).inject(needed, values, call.span) match
+            case Some((steps, value, injection)) =>
+              typer.shared.injections += injection
+              if setups.forall(_.isEmpty) && steps.isEmpty then value else Expr.Block(setups.flatten ++ steps, value)
+            case None => Expr.Invalid
+      case _ => invalid(Bodies.injectForm, call.span)
 
   // Routes of a server
 

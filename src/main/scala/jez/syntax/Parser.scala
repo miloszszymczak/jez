@@ -271,15 +271,15 @@ private final class Parser(private var tokens: Vector[Token], start: Int, recove
 
   private def rejectAnnotations(annotations: List[Annotation], what: String): Unit =
     for first <- annotations.headOption do
-      fail(s"an annotation can't stand before $what, only before a record, an enum, a class, a function, a parameter, a field or a case", first.span)
+      fail(s"an annotation can't stand before $what, only before a record, an enum, a class, an object, a function, a parameter, a field or a case", first.span)
 
   private def member(place: Place, annotations: List[Annotation] = Nil): Statement =
     if kind == TokenKind.End || isSymbol("}") then
-      for last <- annotations.lastOption do fail("an annotation needs a record, an enum, a class, a function, a field or a case after it", last.span)
+      for last <- annotations.lastOption do fail("an annotation needs a record, an enum, a class, an object, a function, a field or a case after it", last.span)
     val start = annotations.headOption.fold(here)(_.span.start)
     val modifiers = readModifiers(place)
     val keyword = current.span
-    if !List("record", "enum", "class", "fn").exists(isKeyword) then rejectAnnotations(annotations, kind.describe)
+    if !List("record", "enum", "class", "object", "fn").exists(isKeyword) || peek(1) == Symbol("{") then rejectAnnotations(annotations, kind.describe)
     def allowed(places: Place*)(what: String): Unit =
       if !places.contains(place) then undecided(s"$what in ${place.name}", keyword)
 
@@ -312,7 +312,7 @@ private final class Parser(private var tokens: Vector[Token], start: Int, recove
           case "class"     => classDefinition(start, modifiers, annotations)
           case "trait"     => traitDefinition(start, modifiers)
           case "enum"      => enumDefinition(start, modifiers, annotations)
-          case "object"    => objectDefinition(start, modifiers)
+          case "object"    => objectDefinition(start, modifiers, annotations)
           case "extension" => extensionDefinition(start)
       case Keyword("case") if peek(1) == Keyword("class") =>
         fail("jez has no 'case class'. Use 'record'", keyword)
@@ -665,11 +665,11 @@ private final class Parser(private var tokens: Vector[Token], start: Int, recove
     do ()
     cases.result()
 
-  private def objectDefinition(start: Int, modifiers: Set[Modifier]): Definition =
+  private def objectDefinition(start: Int, modifiers: Set[Modifier], annotations: List[Annotation]): Definition =
     val objectName = name("a name for the object")
     val traits = parents()
     val members = optionalBody(Place.InObject)
-    node(start)(Definition.Object(modifiers, objectName, traits, members))
+    node(start)(Definition.Object(modifiers, objectName, traits, members, annotations))
 
   private def extensionDefinition(start: Int): Definition =
     val types = typeParams()

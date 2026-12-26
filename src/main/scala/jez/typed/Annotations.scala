@@ -17,7 +17,11 @@ private final class Annotations(errors: Errors):
   def read(data: DataType, ofType: List[Annotation], cases: List[(DataCase, List[Annotation], List[syntax.Param])]): Unit =
     if data.isClass then
       checkPlaces(ofType, Place.Class)
+      checkService(data, ofType)
       data.path = ofType.find(_.name == "path").flatMap(path)
+    else if data.isObject then
+      checkPlaces(ofType, Place.Object)
+      checkService(data, ofType)
     else if ofType.nonEmpty || cases.exists((_, ofCase, params) => ofCase.nonEmpty || params.exists(_.annotations.nonEmpty)) then
       val place = if data.isEnum then Place.Enum else Place.Record
       data.table = one(ofType, place, "table").flatMap(text)
@@ -41,6 +45,11 @@ private final class Annotations(errors: Errors):
       for annotation <- ofType.find(_.name == "tag"); (one, _, _) <- cases; field <- one.parameters if !field.naming.isSkipped do
         if field.naming.name == data.tag || field.naming.aliases.contains(data.tag) then
           errors.report(s"the tag '${data.tag}' is also the name of a field of '${one.name}'", annotation.span)
+
+  private def checkService(data: DataType, ofType: List[Annotation]): Unit =
+    for annotation <- ofType.find(_.name == "service") do
+      if annotation.args.nonEmpty then errors.report("'@service' takes no arguments", annotation.span)
+      else if data.typeParams.nonEmpty then errors.report(s"'${data.name}' has type parameters, so it can't be a service. Nothing says what they stand for", annotation.span)
 
   /** Applies the annotations of a function and its parameters. */
   def readFunction(signature: Signature, source: syntax.Definition.Function): Unit =
@@ -145,6 +154,7 @@ private[jez] object Annotations:
     case Field extends Place("a field")
     case Case extends Place("a case")
     case Class extends Place("a class")
+    case Object extends Place("an object")
     case Function extends Place("a function")
     case Parameter extends Place("a parameter")
 
@@ -167,7 +177,8 @@ private[jez] object Annotations:
     "delete" -> List(Place.Function),
     "header" -> List(Place.Parameter),
     "cookie" -> List(Place.Parameter),
-    "test" -> List(Place.Function)
+    "test" -> List(Place.Function),
+    "service" -> List(Place.Class, Place.Object)
   )
 
   private val examples = Map("name" -> "e-mail", "alias" -> "mail", "tag" -> "kind", "table" -> "users", "header" -> "X-Id", "cookie" -> "session", "test" -> "large orders get a discount") ++ ("path" :: methods.keys.toList).map(_ -> "/users")

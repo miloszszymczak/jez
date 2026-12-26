@@ -96,7 +96,7 @@ class AnnotationSuite extends ProgramChecks:
     "test.jez:1:1: '@names' needs 'snakeCase', 'kebabCase', 'camelCase' or 'upperCase', as in '@names(snakeCase)'",
     "test.jez:2:10: '@skip' needs a default value for 'x', because nothing else gives it one",
     "test.jez:2:24: '@names' can't stand before a field, only before a record or an enum",
-    "test.jez:2:50: there is no annotation '@foo'. jez has '@name', '@names', '@alias', '@skip', '@tag', '@table', '@decimal', '@path', '@get', '@post', '@put', '@patch', '@delete', '@header', '@cookie', '@test'",
+    "test.jez:2:50: there is no annotation '@foo'. jez has '@name', '@names', '@alias', '@skip', '@tag', '@table', '@decimal', '@path', '@get', '@post', '@put', '@patch', '@delete', '@header', '@cookie', '@test', '@service'",
     "test.jez:2:63: '@name' needs one text, as in '@name(\"e-mail\")'",
     "test.jez:2:79: '@name' needs one text, as in '@name(\"e-mail\")'",
     "test.jez:3:1: '@name' can't stand before a record, only before a field, a case or a parameter",
@@ -131,10 +131,10 @@ class AnnotationSuite extends ProgramChecks:
       "@name(\"a\") fn f(): Int = 1\nfn main(): Unit = ()" -> "1:1: '@name' can't stand before a function, only before a field, a case or a parameter",
       "@names(snakeCase) private class A(x: Int)\nfn main(): Unit = ()" -> "1:1: '@names' can't stand before a class, only before a record or an enum",
       "fn f(@tag(\"x\") a: Int): Int = a\nfn main(): Unit = ()" -> "1:6: '@tag' can't stand before a parameter, only before an enum",
-      "class A(@name(\"x\") a: Int)" -> "1:9: an annotation can't stand before a class parameter, only before a record, an enum, a class, a function, a parameter, a field or a case",
-      "fn f(): Unit = { @name(\"a\") print(1) }" -> "1:18: an annotation can't stand before 'print', only before a record, an enum, a class, a function, a parameter, a field or a case",
+      "class A(@name(\"x\") a: Int)" -> "1:9: an annotation can't stand before a class parameter, only before a record, an enum, a class, an object, a function, a parameter, a field or a case",
+      "fn f(): Unit = { @name(\"a\") print(1) }" -> "1:18: an annotation can't stand before 'print', only before a record, an enum, a class, an object, a function, a parameter, a field or a case",
       "enum A { @name(\"x\") case B, C }" -> "1:27: a 'case' with an annotation needs its own line and its own 'case'",
       "record A(@name(\"a\\nb\") x: Int)\nfn main(): Unit = ()" -> "1:10: the text of '@name' can't have a line break or another control character in it",
-      "enum A { case B; @name(\"a\") }" -> "1:18: an annotation needs a record, an enum, a class, a function, a field or a case after it"
+      "enum A { case B; @name(\"a\") }" -> "1:18: an annotation needs a record, an enum, a class, an object, a function, a field or a case after it"
     )
   do test(s"error: $source") { assertEquals(errorsOf(source), List(s"test.jez:$expected")) }

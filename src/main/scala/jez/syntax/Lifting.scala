@@ -39,7 +39,7 @@ object Lifting:
   /** Whether this code defines a type inside something else. */
   private def hasTypes(part: Any): Boolean = part match
     case Expr.Block(statements) if statements.exists(isType) => true
-    case Definition.Object(_, _, _, members) if members.exists(isType) => true
+    case Definition.Object(_, _, _, members, _) if members.exists(isType) => true
     case Definition.Class(_, _, _, _, _, members, _) if members.exists(isType) => true
     case Definition.Companion(members) if members.exists(isType) => true
     case parts: Iterable[?] => parts.exists(hasTypes)
@@ -135,9 +135,9 @@ private final class Lifting:
         val (rest, inner) = body(renamed(name, names), members)
         Definition.Enum(modifiers, renamed(name, names), typeParams.map(typeParam(_, inner)), types(parents), rest.map(statement(_, inner)), annotations)
       case Definition.EnumCase(name, params, annotations) => Definition.EnumCase(name, params.map(_.map(param(_, names))), annotations)
-      case Definition.Object(modifiers, name, parents, members) =>
+      case Definition.Object(modifiers, name, parents, members, annotations) =>
         val (rest, inner) = withoutTypes(renamed(name, names), members)
-        Definition.Object(modifiers, renamed(name, names), types(parents), rest.map(statement(_, inner)))
+        Definition.Object(modifiers, renamed(name, names), types(parents), rest.map(statement(_, inner)), annotations)
       case Definition.Companion(members) => Definition.Companion(inside(members))
       case Definition.Extension(typeParams, target, parents, members) =>
         Definition.Extension(typeParams.map(typeParam(_, names)), param(target, names), types(parents), inside(members))
@@ -188,7 +188,7 @@ private final class Lifting:
     case Definition.Class(_, name, _, _, _, _, _)  => name
     case Definition.Trait(_, name, _, _, _)       => name
     case Definition.Enum(_, name, _, _, _, _)     => name
-    case Definition.Object(_, name, _, _)         => name
+    case Definition.Object(_, name, _, _, _)      => name
     case _                                        => ""
 
   private def matchCase(one: MatchCase, names: Names): MatchCase =

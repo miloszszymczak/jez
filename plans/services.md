@@ -1,6 +1,6 @@
 # Services
 
-Planned on 2026-12-26. Stage 1 is built, the others are not.
+Planned on 2026-12-26. Stages 1 and 2 are built, the others are not.
 
 A program names its parts with `@service`, and the compiler writes the code that creates them and passes them to each other. Nothing happens by name or by looking types up while the program runs: a part that is missing is an error of the compiler, and the finished program is the same as one wired by hand.
 
@@ -144,6 +144,17 @@ Stage 1 is useful without the others.
 - **Speed:** three runs with 64 connections gave 124,000 to 144,000 requests per second before and 131,000 to 143,000 after. A million calls of `server.answer` took 0.62 seconds before and after. The programs have the same size. Checked only on the Mac.
 - **New errors:** a class without routes is reported where it is defined, also if nothing adds it. Only a class can extend `Controller`, apart from traits.
 - **Other places in messages:** a route that exists twice, or uses data that can change, is now reported at the route and not at `server.add`. In a list, that call wouldn't say which controller it is.
+
+### Stage 2, on 2026-12-26
+
+- **`Services.scala`** picks and creates the services, and `ServicesSuite` has a test for each row and each error above, apart from those for `Shared` and functions. The Core of a call of `inject` is equal to that of the same code written by hand, in both kinds of build.
+- **Only files that the program mentions** are searched until stage 3. `jez check` and `jez check --services` in a project already read all files, so until then they can find more than `jez run`.
+- **Settled while building:**
+  - A passed value that nothing needs is an error. Otherwise, a wrong type would go unnoticed where a service or a default value fits.
+  - A `List` or `Vector` is one of services only if its elements are a trait, a class or an object. A `Vector[String]` without a value is an error and not empty.
+  - A passed `List[Mailer]` goes to a parameter with this type as a whole, and an empty one too.
+  - Classes with `@service` in functions are errors, and those in packages of others are ignored.
+- **Errors** stand at the call of `inject` and name the place of the service, because the same class can get everything in one call and not in another.
 
 ## Left out for now
 
