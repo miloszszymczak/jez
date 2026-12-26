@@ -14,13 +14,14 @@ object Emitter:
   /** With `checkMemory`, all memory goes through functions in `runtime.c` that find mistakes.
     * A `sanitizer` of clang, such as `thread` or `address`, looks at all functions.
     */
-  def emit(counted: Program, checkMemory: Boolean = false, threads: Threads = Threads.One, sanitizer: Option[String] = None, reuses: Boolean = true, verifies: Boolean = false): String =
+  def emit(counted: Program, checkMemory: Boolean = false, threads: Threads = Threads.One, sanitizer: Option[String] = None, reuses: Boolean = true, verifies: Boolean = false, locates: Boolean = false): String =
     val texts = Texts(threads)
+    val places = Option.when(locates)(Places())
     val layouts = Layouts(counted, threads)
     val program = if reuses then Reuse.insert(counted, layouts.roomFor) else counted
     val problems = if verifies then Leftovers.rooms(program) else Nil
     if problems.nonEmpty then throw IllegalStateException(problems.map(problem => s"after Reuse: $problem").mkString("\n"))
-    def emitter = FunctionEmitter(program, layouts, texts, checkMemory, threads)
+    def emitter = FunctionEmitter(program, layouts, texts, checkMemory, threads, places)
     val functions = program.functions.map(f => emitter.emit(f))
     val counting = List(ownAccess(threads), references(threads), freeLists(threads), emitter.freeing) ++ Option.when(!threads.isOne)(emitter.sharing)
     val externals = program.externals.map { external =>
@@ -31,7 +32,7 @@ object Emitter:
         case other     => layouts.typeName(other)
       s"declare $result @${external.name}(${external.params.map(shown).mkString(", ")})${if external.stops then " cold noreturn" else ""}\n"
     }
-    val all = (List(layouts.definitions) ++ functions ++ counting ++ List(entryPoint(program, layouts, emitter, threads), texts.definitions, externals.mkString, declarations, metadata)).mkString("\n")
+    val all = (List(layouts.definitions) ++ functions ++ counting ++ List(entryPoint(program, layouts, emitter, threads), texts.definitions, externals.mkString, declarations, metadata) ++ places.map(_.definitions)).mkString("\n")
     sanitizer.fold(all) { name =>
       all.linesIterator.map(line => if line.startsWith("define ") then s"${line.stripSuffix(" {")} sanitize_$name {" else line).mkString("\n")
     }
@@ -609,7 +610,40 @@ private final class Texts(threads: Threads):
       s"$name = internal global { i32, i32, i32, i32, [$bytes x i8] } { $fields }, align 16\n"
     }.mkString
 
-private final class FunctionEmitter(program: Program, layouts: Layouts, texts: Texts, checkMemory: Boolean, threads: Threads):
+/** Tells LLVM where loops are in the source, so that it can name them in its remarks. This is no information for a debugger. */
+private final class Places:
+  private val files = mutable.LinkedHashMap.empty[String, Int]
+  private val lines = List.newBuilder[String]
+  private var last = 100
+
+  private def next(): Int =
+    last += 1
+    last
+
+  /** The mark for the end of a loop. */
+  def of(place: Place): String =
+    val function = files.getOrElseUpdate(place.file, {
+      val (file, unit, function) = (next(), next(), next())
+      val name = place.file.flatMap(c => if c == '"' || c == '\\' || c < ' ' then f"\\${c.toInt}%02X" else c.toString)
+      lines += s"!$file = !DIFile(filename: \"$name\", directory: \"\")"
+      lines += s"!$unit = distinct !DICompileUnit(language: DW_LANG_C, file: !$file, isOptimized: true, runtimeVersion: 0, emissionKind: NoDebug)"
+      lines += s"!$function = distinct !DISubprogram(name: \"jez\", scope: !$file, file: !$file, line: 1, unit: !$unit, spFlags: DISPFlagDefinition)"
+      units += unit
+      function
+    })
+    val (loop, location) = (next(), next())
+    lines += s"!$loop = distinct !{!$loop, !$location}"
+    lines += s"!$location = !DILocation(line: ${place.line}, column: ${place.column}, scope: !$function)"
+    s", !llvm.loop !$loop"
+  private val units = List.newBuilder[Int]
+
+  def definitions: String =
+    val version = next()
+    val found = units.result()
+    val all = if found.isEmpty then Nil else List(s"!llvm.dbg.cu = !{${found.map(unit => s"!$unit").mkString(", ")}}")
+    (all ++ List(s"!llvm.module.flags = !{!$version}", s"!$version = !{i32 2, !\"Debug Info Version\", i32 3}") ++ lines.result()).mkString("", "\n", "\n")
+
+private final class FunctionEmitter(program: Program, layouts: Layouts, texts: Texts, checkMemory: Boolean, threads: Threads, places: Option[Places]):
   import Emitter.symbol
   import layouts.typeName
 
@@ -757,7 +791,7 @@ private final class FunctionEmitter(program: Program, layouts: Layouts, texts: T
         s"phi ${typeName(thenValue.tpe)} [ ${thenValue.text}, %$thenEnd ], [ ${elseValue.text}, %$elseEnd ]"
       )
 
-    case Expr.While(condition, body) =>
+    case loop @ Expr.While(condition, body) =>
       val id = freshId()
       line(s"br label %test$id")
       startBlock(s"test$id")
@@ -765,7 +799,8 @@ private final class FunctionEmitter(program: Program, layouts: Layouts, texts: T
       line(s"br ${conditionValue.typed}, label %body$id, label %end$id")
       startBlock(s"body$id")
       expr(body, locals): Unit
-      line(s"br label %test$id")
+      val mark = places.flatMap(places => loop.place.map(places.of)).getOrElse("")
+      line(s"br label %test$id$mark")
       startBlock(s"end$id")
       unit
 

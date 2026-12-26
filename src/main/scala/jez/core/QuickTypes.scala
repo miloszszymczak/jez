@@ -66,6 +66,6 @@ private[core] final class QuickTypes(program: Program):
   /** Whether an expression itself, and not one inside it, can change which references an array or an object holds. */
   def changesReferences(expr: Expr, locals: String => Option[Type]): Boolean = expr match
     case Expr.Store(place, caseIndex, index, _) => !fieldOf(place, caseIndex, index, locals).exists(!program.isCounted(_))
-    case Expr.SetElement(place, _, _)           => !of(Expr.Element(place, Expr.Int32Const(0)), locals).exists(!program.isCounted(_))
+    case Expr.SetElement(place, _, _)           => !of(Expr.Element(place, Expr.Int32Const(0))(), locals).exists(!program.isCounted(_))
     case _: (Expr.Append | Expr.AppendTo | Expr.Take | Expr.Put | Expr.Resize) => true
     case _ => false

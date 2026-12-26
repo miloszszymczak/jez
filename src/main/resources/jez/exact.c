@@ -399,3 +399,5 @@ static int32_t exact_read(const char *at, int64_t length) {
 }
 
 int32_t jez_decimal_read(const Text *text) { return exact_read(text->bytes, text->length); }
+
+int32_t jez_view_decimal_read(const Text *text, int32_t start, int32_t end) { return exact_read(text->bytes + start, end - start); }

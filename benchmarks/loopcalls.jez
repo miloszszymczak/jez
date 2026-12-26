@@ -1,0 +1,21 @@
+// A moving window over a prefix of each row.
+import measure.rounds
+
+fn smooth(left: Int, middle: Int, right: Int): Int = (left + 2 * middle + right) / 4
+
+fn update(input: Array[Int], output: Array[Int], n: Int): Unit =
+  for (i : 0 until n) output[i] = smooth(input[i], input[i + 1], input[i + 2])
+
+fn main(): Unit = {
+  vl a = Array.tabulate(262144) { i => (i * 73) & 65535 }
+  vl b = Array.fill(a.size, 0)
+  rounds { step =>
+    for (j : 0 until 32) {
+      update(a, b, a.size - step - 2)
+      update(b, a, b.size - step - 2)
+    }
+    mt sum = 0L
+    for (i : 0 until a.size) sum += a[i].toLong
+    sum
+  }
+}

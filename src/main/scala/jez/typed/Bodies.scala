@@ -488,7 +488,7 @@ private final class Bodies(
       matching(value, cases, expr.span, scope)(bodies => sameType(together(bodies, hint), "the cases of this 'match'", expr.span))
 
     case syntax.Expr.While(condition, body) =>
-      Expr.While(check(condition, Type.Bool, scope), check(body, Type.Unit, scope))
+      Expr.While(check(condition, Type.Bool, scope), check(body, Type.Unit, scope))(Some(expr.span))
 
     case syntax.Expr.Lambda(params, body) =>
       lambda(params.map(p => (p.name, p.tpe.map(typer.typeOf(_, scope.typeNames)), p.span)), hint, expr.span, scope) { (_, needed, inner) =>
@@ -1336,6 +1336,7 @@ private final class Bodies(
     }
     val target = if receiver.tpe.known == Type.String then withMethods(receiver) else Some(receiver)
     target.filter(found => Members.dataOf(found.tpe).exists(data => data.definition.isSequence || (data.definition eq DataType.Text))) match
+      case Some(found) if slice.step.isEmpty && Members.dataOf(found.tpe).exists(_.definition eq DataType.Text) => callMethod(found, "_between", parts.take(2), span)
       case Some(found) => callMethod(found, "_slice", parts, span)
       case None        => wrongOperand("[:]", receiver.tpe, span)
 
@@ -1697,6 +1698,7 @@ private final class Bodies(
       case "_asText"  => Some(made(Operation.AsText, Type.String, value(0)))
       case "_isDecimal" => Some(made(Operation.IsDecimal(typeArgs.get.head), Type.Bool))
       case "_isFloat"   => Some(made(Operation.IsFloat(typeArgs.get.head), Type.Bool))
+      case "_wraps"     => Some(made(Operation.Wraps, Type.Bool))
       case "_tooBig"    => Some(made(Operation.TooBig(typeArgs.get.head), Type.Unit))
       case "_convert"   => Some(Expr.Convert(value(0), typeArgs.get.head)(call.span))
       case "_rank"   => Some(made(Operation.Rank, Type.Long, value(0)))
@@ -1845,9 +1847,9 @@ private final class Bodies(
           values.tpe.known match
             case Type.Data(DataType.Channel, _) =>
               val (setup, channel) = named(values)
-              val loop = Expr.ForEach(variable, callMethod(channel, "receive", Nil, source.values.span), complete, goesOn)
+              val loop = Expr.ForEach(variable, callMethod(channel, "receive", Nil, source.values.span), complete, goesOn)(Some(source.target.span))
               if setup.isEmpty then loop else Expr.Block(setup, loop)
-            case _ => Expr.ForEach(variable, values, complete, goesOn)
+            case _ => Expr.ForEach(variable, values, complete, goesOn)(Some(source.target.span))
 
     val first = loop.sources.head
     val source = values(first.values, scope)
@@ -2824,6 +2826,19 @@ private final class Bodies(
           case None if receiver.tpe.known == Type.String =>
             errors.report("the characters of a String can't be changed", target.span)
             wrongTarget(assign, inner)
+          case Some(_) if assign.operator.isDefined && isMtMap(receiver.tpe) =>
+            val Type.Data(_, List(keyType, valueType)) = receiver.tpe.known: @unchecked
+            val key = check(index, keyType, inner)
+            if isUnknown(key) then wrongTarget(assign, inner)
+            else
+              // One search is enough for reading the value and writing the new one.
+              val (findsPlace, place) = named(callMethod(receiver, "_indexOf", List(key), target.span))
+              val (reads, old) = named(callMethod(receiver, "_valueAt", List(place), target.span))
+              val Expr.Read(variable) = old: @unchecked
+              val name = s"${hidden}old"
+              val changed = check(newValue(assign, syntax.Expr.Name(name)(using target.span)), valueType, inner.copy(names = inner.names + (name -> Entry.Defined(variable))))
+              if isUnknown(changed) then Expr.Invalid
+              else Expr.Block(findsPlace ++ reads, callMethod(receiver, "_putBack", List(place, key, changed), assign.span))
           case Some((method, target)) =>
             val args = List(index, newValue(assign, again)).map(value => syntax.Argument(None, value, spread = false)(using value.span))
             invoke(method, Some(target), isExact = false, None, Some(args), assign.span, None, inner)
@@ -2834,6 +2849,10 @@ private final class Bodies(
     case target =>
       if !isUnknown(infer(target, None, scope)) then errors.report("this can't be assigned to", target.span)
       wrongTarget(assign, scope)
+
+  private def isMtMap(tpe: Type): Boolean = tpe.known match
+    case Type.Data(DataType.MtMap, _) => true
+    case _                            => false
 
   private def changeableArray(value: Expr): Option[Expr] = value.tpe.known match
     case Type.Data(DataType.Array | DataType.MtVector, _) => arrayOf(value)

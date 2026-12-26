@@ -49,9 +49,14 @@ final class Sources(files: List[Source]):
 
   /** Shows a place as `file:line:column`. */
   def place(span: Span): String =
+    val (file, line, column) = position(span)
+    s"$file:$line:$column"
+
+  /** The file, the line and the column where a span starts. */
+  def position(span: Span): (String, Int, Int) =
     val file = fileAt(span.start)
     val (line, column) = lines(file).position(span.start - file.start)
-    s"${file.name}:$line:$column"
+    (file.name, line, column)
 
   def render(error: SourceError): String =
     val file = fileAt(error.span.start)

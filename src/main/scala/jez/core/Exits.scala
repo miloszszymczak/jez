@@ -21,8 +21,9 @@ object Exits:
     def outcome(value: Type, result: Type): String =
       layouts.getOrElseUpdate((value, result), Layout(s".outcome ${layouts.size}", List(List(value), List(result)), boxed = false)).name
 
+    lazy val quickTypes = QuickTypes(program)
     val functions = program.functions.map { function =>
-      if FunctionExits.returns(function.body) then FunctionExits(program, function, outcome).remove() else function
+      if FunctionExits.returns(function.body) then FunctionExits(quickTypes, function, outcome).remove() else function
     }
     program.copy(functions = functions, layouts = program.layouts ++ layouts.values)
 
@@ -37,10 +38,9 @@ private object FunctionExits:
   /** For an expression whose value is also that of the function. */
   private val done = Next(identity, isCopyable = true)
 
-private final class FunctionExits(program: Program, function: Function, outcome: (Type, Type) => String):
+private final class FunctionExits(quickTypes: QuickTypes, function: Function, outcome: (Type, Type) => String):
   import FunctionExits.{Next, done}
 
-  private val quickTypes = QuickTypes(program)
   private val locals = quickTypes.localsOf(function)
   private val newTypes = mutable.Map.empty[String, Type]
   private val mutableLocals = mutable.Set.empty[String]
@@ -95,7 +95,7 @@ private final class FunctionExits(program: Program, function: Function, outcome:
               Expr.If(test, continue(yes, result)(next), continue(no, result)(next))
             else separately(Expr.If(test, yes, no), result)(next)
           })
-        case Expr.While(condition, body) => loop(condition, body, result)(next)
+        case original @ Expr.While(condition, body) => loop(original, condition, body, result)(next)
         case other                       => inOrder(other, result)(next)
 
   /** Whether an expression names a value whose name comes from the source, and can return after that. */
@@ -113,7 +113,7 @@ private final class FunctionExits(program: Program, function: Function, outcome:
     val local = Expr.Local(name)
     Expr.Let(name, finished, Expr.If(goesOn(local), next.use(Expr.Field(local, 0, 0)), Expr.Field(local, 1, 0)))
 
-  private def loop(condition: Expr, body: Expr, result: Type)(next: Next): Expr =
+  private def loop(original: Expr.While, condition: Expr, body: Expr, result: Type)(next: Next): Expr =
     val layout = outcome(Type.Unit, result)
     val name = newName(Type.Data(layout))
     val local = Expr.Local(name)
@@ -128,12 +128,12 @@ private final class FunctionExits(program: Program, function: Function, outcome:
 
     val running =
       if !returns(condition) then
-        Expr.While(Expr.If(goesOn(local), condition, Expr.BoolConst(false)), inside(Expr.Then(body, Expr.UnitConst)))
+        Expr.While(Expr.If(goesOn(local), condition, Expr.BoolConst(false)), inside(Expr.Then(body, Expr.UnitConst)))(original.place)
       else
         val goes = newName(Type.Bool)
         mutableLocals += goes
         val round = Expr.If(condition, Expr.Then(body, Expr.UnitConst), Expr.Assign(goes, Expr.BoolConst(false)))
-        Expr.LetMutable(goes, Expr.BoolConst(true), Expr.While(Expr.If(goesOn(local), Expr.Local(goes), Expr.BoolConst(false)), inside(round)))
+        Expr.LetMutable(goes, Expr.BoolConst(true), Expr.While(Expr.If(goesOn(local), Expr.Local(goes), Expr.BoolConst(false)), inside(round))(original.place))
     Expr.LetMutable(
       name,
       Expr.Make(layout, 0, List(Expr.UnitConst)),

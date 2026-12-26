@@ -39,6 +39,22 @@ State(Vector(1, 2, 3, 4), 4)
 
 The first three calls of `added` add to the same vector. The last one copies it, because `before` still needs the old one. The same goes for a field of an object, as in `items = items.append(x)`, and for a function that takes a tree apart and makes a new one from its parts.
 
+The same goes for parts of strings. If the program only looks at a part, it doesn't copy it:
+
+```jez
+fn main(): Unit = {
+  vl line = "ann,42,berlin"
+  vl parts = line.split(",")
+  if (parts[2].startsWith("b")) print(parts[1].toInt)
+}
+```
+
+```text title="Output"
+Some(42)
+```
+
+Nothing here makes a string for a part of the line. A part that you keep, for example in a record or a `Vector`, becomes a string of its own. So a small part never keeps a large string in memory for longer.
+
 ## Objects that refer to each other
 
 Two objects that refer to each other keep each other alive, so they are never freed. Mark one direction with `weak`, which doesn't count as a use:

@@ -165,7 +165,9 @@ final class TypeParam(val name: String, val variance: jez.syntax.Variance):
   var requirement: Option[Type.Data] = None
 
 /** A `vl`, an `mt` or a parameter. Two of them can have the same name. */
-final class Variable(val name: String, val tpe: Type, val mutable: Boolean)
+final class Variable(val name: String, val tpe: Type, val mutable: Boolean):
+  /** For a parameter of the library: the function has to borrow it. */
+  var isLent: Boolean = false
 
 enum DataKind:
   case Record, Enum, Class, Trait, Array

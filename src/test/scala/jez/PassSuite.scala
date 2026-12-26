@@ -153,7 +153,7 @@ class PassSuite extends ProgramChecks:
     assertEquals(opened(one), List("in function 'main': '...1' is used up 0 times"))
     assertEquals(opened(Expr.Then(free, free)), List("in function 'main': '...1' is used up 2 times"))
     assertEquals(opened(Expr.If(Expr.BoolConst(true), free, one)), List("in function 'main': only one branch uses up '...1'"))
-    assertEquals(opened(Expr.Then(Expr.While(Expr.BoolConst(true), free), free)), List("in function 'main': a loop uses up '...1'"))
+    assertEquals(opened(Expr.Then(Expr.While(Expr.BoolConst(true), free)(), free)), List("in function 'main': a loop uses up '...1'"))
   }
 
   test("whole numbers that get too big, against exact ones") {

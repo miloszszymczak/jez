@@ -73,7 +73,7 @@ private final class ProgramCancelling(program: Program):
   /** Whether an array can have elements that are not set while the function runs. */
   private def hasGaps(function: Function): Boolean =
     val locals = quickTypes.localsOf(function)
-    def isCounted(array: Expr) = !quickTypes.of(Expr.Element(array, Expr.Int32Const(0)), locals.get).exists(!program.isCounted(_))
+    def isCounted(array: Expr) = !quickTypes.of(Expr.Element(array, Expr.Int32Const(0))(), locals.get).exists(!program.isCounted(_))
     def find(expr: Expr): Boolean = (expr match
       case Expr.Take(place, _)   => isCounted(place)
       case Expr.Resize(place, _) => isCounted(place)

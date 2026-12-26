@@ -81,7 +81,7 @@ final class JsonCode(keyOf: Type => String):
           val pair = element.known.asInstanceOf[Type.Data].definition.cases.head
           ("{", "}", List(writeKey(key, Expr.Field(Expr.Read(item), pair, 0, key), nulls), raw(":"), write(tpe, Expr.Field(Expr.Read(item), pair, 1, tpe), nulls)))
         case None => ("[", "]", List(write(element, Expr.Read(item), nulls)))
-      inOrder(List(raw(opening), Expr.ForEach(item, value, inOrder(call("_json_put_comma") :: body)), raw(closing)))
+      inOrder(List(raw(opening), Expr.ForEach(item, value, inOrder(call("_json_put_comma") :: body))(), raw(closing)))
 
   /** Writes the fields of a record or a case. `isFirst` tells whether nothing stands before them. */
   private def writeFields(dataCase: DataCase, data: Type.Data, isFirst: Boolean, nulls: Expr)(read: Int => Type => Expr): Expr =
@@ -275,7 +275,7 @@ final class JsonCode(keyOf: Type => String):
     val chosen = Expr.Match(Expr.Read(key), branches :+ Branch(Pattern.Anything, None, unknown))
 
     def nextKey = call("_json_field", reader, text, Expr.Read(next))
-    val loop = Expr.While(Expr.Compare(CompareOp.NotEqual, Expr.Read(key), number(-1)), inOrder(List(chosen, Expr.Assign(key, nextKey))))
+    val loop = Expr.While(Expr.Compare(CompareOp.NotEqual, Expr.Read(key), number(-1)), inOrder(List(chosen, Expr.Assign(key, nextKey))))()
     Expr.If(call("_json_begin", reader, number('{')), Expr.Block(List(Statement.Define(next, number(codesOf.headOption.fold(255)(_.head))), Statement.Define(key, nextKey)), loop), Expr.UnitValue)
 
   /** Creates the data if nothing failed and all fields that it needs are there. */

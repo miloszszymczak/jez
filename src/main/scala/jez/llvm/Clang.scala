@@ -14,9 +14,9 @@ final class Clang(command: String = "clang", cache: Option[ObjectCache] = Object
 
   /** Returns clang's error output if it fails. `options` are added to the call,
     * and can also name more files. `sources` are more C files by name. Those in
-    * a folder are only for the others to include.
+    * a folder are only for the others to include. `record` gets what LLVM says about the loops of the program.
     */
-  def link(llvmText: String, executable: Path, options: List[String] = Nil, sources: Map[String, Array[Byte]] = Map.empty): Either[String, Unit] =
+  def link(llvmText: String, executable: Path, options: List[String] = Nil, sources: Map[String, Array[Byte]] = Map.empty, record: Option[String => Unit] = None): Either[String, Unit] =
     val folder = Files.createTempDirectory("jez")
     try
       Files.writeString(folder.resolve("program.ll"), llvmText)
@@ -36,7 +36,12 @@ final class Clang(command: String = "clang", cache: Option[ObjectCache] = Object
           "program.ll",
           Clang.onlyUsed
         ) ++ objects ++ Clang.libraries
-        finish(start(folder, "log", shared ++ linking))
+        val recording = if record.isEmpty then Nil else List("-fsave-optimization-record", s"-foptimization-record-file=${Clang.recordName}", "-foptimization-record-passes=loop-vectorize")
+        finish(start(folder, "log", shared ++ recording ++ linking)).map { _ =>
+          val file = folder.resolve(Clang.recordName)
+          // Without any loop, there is no file.
+          for use <- record if Files.exists(file) do use(Files.readString(file))
+        }
       }
     catch case e: IOException => Left(s"could not run $command: ${e.getMessage}")
     finally
@@ -91,6 +96,7 @@ final class Clang(command: String = "clang", cache: Option[ObjectCache] = Object
 
 object Clang:
   private val runtimeName = "runtime.c"
+  private val recordName = "loops.yaml"
 
   /** Variables that change what clang does. */
   private val variables = List("SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "CPATH", "C_INCLUDE_PATH", "CCC_OVERRIDE_OPTIONS")

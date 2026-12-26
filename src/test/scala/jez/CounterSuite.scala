@@ -146,3 +146,34 @@ class CounterSuite extends ProgramChecks:
     }
     for mode <- BuildMode.values do assertEquals(run(source, mode), Outcome(0, lines(expected), ""), mode)
   }
+
+  test("the most common values, for few and for many of them") {
+    val random = scala.util.Random(3)
+    // Many counts are equal or below 0, and a removed value that comes back is the last one.
+    val changes = List.fill(3000)((random.nextInt(700), random.nextInt(9) - 4))
+    val counts = mutable.ArrayBuffer.empty[(Int, Int)]
+    for (value, times) <- changes do
+      counts.indexWhere(_._1 == value) match
+        case -1 => if times != 0 then counts += value -> times
+        case at =>
+          val sum = counts(at)._2 + times
+          if sum != 0 then counts(at) = value -> sum
+          else
+            // The last entry moves to the free place.
+            counts(at) = counts.last
+            counts.dropRightInPlace(1)
+    val sizes = List(1, 2, 3, 10, counts.size / 16, counts.size / 16 + 1, counts.size, counts.size + 5)
+    val source = program(
+      s"""mt counter = Counter[Int]()
+         |for (_ : 0 until ${changes.size}) {
+         |  vl p = input().getOrElse("").split(" ").map(_.toInt.getOrElse(0))
+         |  counter = counter.add(p[0], p[1])
+         |}
+         |for (k : List(${sizes.mkString(", ")})) print(counter.mostCommon(k).map((v, n) => "$$v:$$n").join(" "))
+         |vl edges = Counter[Int]().add(1, -2147483648).add(2, 2147483647).add(3, -1) + Counter.from(10 until 60)
+         |print(edges.mostCommon(2))""".stripMargin
+    )
+    val expected = sizes.map(k => counts.sortBy(-_._2).take(k).map((v, n) => s"$v:$n").mkString(" ")) :+ "Vector((2, 2147483647), (10, 1))"
+    for mode <- BuildMode.values do
+      assertEquals(run(source, mode, input = changes.map((value, times) => s"$value $times\n").mkString.getBytes), Outcome(0, lines(expected), ""), mode)
+  }

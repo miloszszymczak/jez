@@ -54,7 +54,11 @@ private final class Annotations(errors: Errors):
       for annotation <- source.annotations.find(_.name == "test") do
         if signature.place != jez.typed.Place.File then errors.report("only a function outside of types can be a test", annotation.span)
         else signature.testText = if annotation.args.isEmpty then Some("") else text(annotation).orElse(Some(""))
-    for (parameter, param) <- signature.parameters.zip(source.params.getOrElse(Nil)) if param.annotations.nonEmpty do
+    val params = signature.parameters.zip(source.params.getOrElse(Nil)).filter(_._2.annotations.nonEmpty)
+    // Only the library can say how to count references. See `isLent` in the internal tree.
+    val (lent, others) = params.partition((_, param) => signature.isLibrary && param.annotations.map(_.name) == List("_lent"))
+    for (parameter, _) <- lent do parameter.variable.isLent = true
+    for (parameter, param) <- others do
       checkPlaces(param.annotations, Place.Parameter)
       def named(name: String) = param.annotations.find(_.name == name).flatMap(text)
       for name <- named("name") do parameter.naming = Naming(name)

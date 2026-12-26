@@ -4,6 +4,7 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets.UTF_8
 import java.nio.file.{FileSystemException, Files, Path}
 
+import jez.core.Report
 import jez.llvm.ObjectCache
 import jez.lower.BuildMode
 import jez.lsp.LanguageServer
@@ -44,6 +45,9 @@ object Main:
       |With 'jez run --memory', the program says at its end how many objects it never
       |freed, which are those that refer to each other in a circle.
       |
+      |With 'jez build --report', it also says which loops it could make faster, and
+      |what kept it from doing so with the others.
+      |
       |Without --release, whole numbers that get too big stop the program.
       |With it, they wrap around.
       |
@@ -74,7 +78,8 @@ object Main:
       case _ => (args, Nil)
     val mode = if own.contains("--release") then BuildMode.Release else BuildMode.Development
     given Access = Access(isOffline = own.contains("--offline"), isLocked = own.contains("--locked"))
-    own.filterNot(Set("--release", "--offline", "--locked", "--memory")) match
+    own.filterNot(Set("--release", "--offline", "--locked", "--memory", "--report")) match
+      case command if own.contains("--report") && !command.headOption.contains("build") => failure("'--report' only works with 'jez build'")
       case command if own.contains("--memory") && !command.headOption.contains("run") => failure("'--memory' only works with 'jez run'")
       case List("new", folder) if mode == BuildMode.Development  => Project.create(Path.of(folder)).fold(failure, _ => 0)
       case List("add", what)                                     => added(what)
@@ -93,7 +98,7 @@ object Main:
           case Nil   => formatProject(isCheck = rest.nonEmpty)
           case files => format(files.map(Path.of(_)), isCheck = files.length < rest.length)
       case List("run")                                           => withProject((_, source) => run(source, mode, others, own.contains("--memory")))
-      case List("build")                                         => withProject(build(_, _, mode))
+      case List("build")                                         => withProject(build(_, _, mode, own.contains("--report")))
       case List("check") if mode == BuildMode.Development       => withModules(check)
       case List("test")                                          => testProject("", isSequential = false)
       case List("test", "--sequential")                          => testProject("", isSequential = true)
@@ -101,7 +106,7 @@ object Main:
       case List("test", "--sequential", name)                    => test(name, isSequential = true)
       case List("run", file)                                     => withSource(file)(run(_, mode, others, own.contains("--memory")))
       case List("build", file) =>
-        withSource(file)(build(_, mode, Path.of(Path.of(file).getFileName.toString.stripSuffix(".jez")).toAbsolutePath))
+        withSource(file)(build(_, mode, Path.of(Path.of(file).getFileName.toString.stripSuffix(".jez")).toAbsolutePath, own.contains("--report")))
       case List("check", file) if mode == BuildMode.Development =>
         withSource(file)(one => finished(safely(Compiler().check(one.name, one.text, one.packages, one.path))))
       case List("tree", file) if mode == BuildMode.Development => withSource(file)(one => printTree(one.name, one.text))
@@ -218,11 +223,16 @@ object Main:
         case Right(())    => ProcessBuilder((executable.toString :: arguments)*).inheritIO().start().waitFor()
     finally Files.deleteIfExists(executable): Unit
 
-  private def build(source: Source, mode: BuildMode, executable: Path): Int = finished(compile(source, mode, executable))
+  /** `reports` prints what the compiler did to make the program faster, or why it couldn't. */
+  private def build(source: Source, mode: BuildMode, executable: Path, reports: Boolean): Int =
+    val report = Option.when(reports)(Report())
+    val status = finished(compile(source, mode, executable, report = report))
+    if status == 0 then for one <- report; line <- one.lines do println(line)
+    status
 
-  private def build(project: Project, source: Source, mode: BuildMode): Int =
+  private def build(project: Project, source: Source, mode: BuildMode, reports: Boolean): Int =
     Files.createDirectories(project.executable.getParent)
-    build(source, mode, project.executable)
+    build(source, mode, project.executable, reports)
 
   /** Checks all files, and then the program for what only shows when everything is known. */
   private def check(project: Project, modules: Modules): Int =
@@ -273,8 +283,8 @@ object Main:
 
   private def finished(result: Either[String, Unit]): Int = result.fold(failure, _ => 0)
 
-  private def compile(source: Source, mode: BuildMode, executable: Path, checkMemory: Boolean = false): Either[String, Unit] =
-    safely(Compiler(checkMemory = checkMemory).compile(source.name, source.text, mode, executable, source.packages, source.path))
+  private def compile(source: Source, mode: BuildMode, executable: Path, checkMemory: Boolean = false, report: Option[Report] = None): Either[String, Unit] =
+    safely(Compiler(checkMemory = checkMemory, report = report).compile(source.name, source.text, mode, executable, source.packages, source.path))
 
   private def safely(action: => Either[String, Unit]): Either[String, Unit] =
     try action

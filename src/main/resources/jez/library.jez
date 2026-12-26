@@ -386,13 +386,14 @@ trait _Collection[out T] {
     vl groups = _newTable[K, MtVector[T]](0)
     for (x : this) {
       vl key = f(x)
-      vl index = groups._find(key)
-      if (index < 0) {
+      vl hash = _hash(key)
+      vl slot = groups._slotOf(key, hash)
+      if (slot < 0) {
         vl group = MtVector(_room[T](1))
         group.add(x)
-        groups._put(key, group)
+        groups._appendNew(key, hash, group)
       }
-      else _get(groups._values, index).add(x)
+      else _get(groups._values, _entryAt(groups._groups, slot)).add(x)
     }
     mt values = _room[_Same[T]](groups._values.size)
     for (group : groups._values) _push(values, _from(group._items))
@@ -1786,11 +1787,16 @@ class _Table[K, V](mt _groups: Array[Long], mt _keys: Array[K], mt _values: Arra
     if (slot < 0) -1 else _entryAt(_groups, slot)
   }
 
-  fn _put(key: K, value: V): Unit = {
+  // Most often, the key is there already. So this only counts a reference to one that it adds.
+  fn _put(@_lent key: K, value: V): Unit = {
     vl hash = _hash(key)
     vl slot = _slotOf(key, hash)
     if (slot >= 0) _set(_values, _entryAt(_groups, slot), value) else _appendNew(key, hash, value)
   }
+
+  // Writes the value of a key that '_find' has found at 'index'. The table can have changed since then.
+  fn _putBack(index: Int, @_lent key: K, value: V): Unit =
+    if (index < _keys.size && _sameValue(_get(_keys, index), key)) _set(_values, index, value) else this._put(key, value)
 
   // Adds a key that is not there yet.
   fn _appendNew(key: K, hash: Int, value: V): Unit = {
@@ -2044,6 +2050,16 @@ record MtMap[K, V](_table: _Table[K, V] = _newTable[K, V](0)) extends _Collectio
   fn isEmpty: Bool = size == 0
   fn [](key: K): V = _valueOf(_table, key)
   fn []=(key: K, value: V): Unit = _table._put(key, value)
+
+  // 'counts[key] += 1' becomes these three, so that it only searches once.
+  fn _indexOf(key: K): Int = {
+    vl index = _table._find(key)
+    if (index < 0) _stop("there is no key '$key'")
+    index
+  }
+  fn _valueAt(index: Int): V = _get(_table._values, index)
+  fn _putBack(index: Int, key: K, value: V): Unit = _table._putBack(index, key, value)
+
   fn get(key: K): V+ = _valueIn(_table, key)
   fn contains(key: K): Bool = _table._find(key) >= 0
   fn keys: Set[K] = _keySet(_table)
@@ -2988,6 +3004,9 @@ record _Text(_text: String) {
     Vector(parts)
   }
 
+  // 'text[start:end]'
+  fn _between(start: Int+, end: Int+): String = _text_part(_text, _sliceStart(start, 1, _text.size), _sliceEnd(end, 1, _text.size))
+
   fn _slice(start: Int+, end: Int+, step: Int+): String = {
     vl by = step match {
       case Some(value) => value
@@ -3153,6 +3172,40 @@ class Dataset[T](vl _source: () => _Source[T]) extends _Collection[T] {
       vl all = _choose(from)
       vl isSafe = from._isSafe && _isSafe(key) && _isSafe(isBefore) && _canShare[K]()
       _scanRows(all._columns, _sortedRows(all, key, isBefore, direction, isSafe), from._isSafe)
+    })
+  }
+
+  // Does the same for several keys, of which the first one is a number or a text. See '_Fields'.
+  fn _sortedByFields[K](
+    key: (_Columns[T], Int) => K,
+    isBefore: (K, K) => Bool,
+    isReversed: Bool,
+    count: Int,
+    kind: Int => Int,
+    number: (K, Int) => Long,
+    text: (K, Int) => String
+  ): Dataset[T] = {
+    vl source = _source
+    Dataset(() => {
+      vl from = source()
+      vl all = _choose(from)
+      vl isSafe = from._isSafe && _isSafe(key) && _isSafe(isBefore) && _canShare[K]()
+      vl pairs = _keyedRows(all, key, isSafe)
+      vl threads = if (isSafe && pairs.size >= 10000) _parallel_threads() else 1
+      vl fields = _fieldsOf(pairs, isReversed, count, kind, number, text, threads)
+      _scanRows(all._columns, _sortedFields(pairs, isBefore, fields, number, text, threads), from._isSafe)
+    })
+  }
+
+  // Does the same as '_sortedWith' for texts.
+  fn _sortedByText(key: (_Columns[T], Int) => String, isBefore: (String, String) => Bool, direction: Int): Dataset[T] = {
+    vl source = _source
+    Dataset(() => {
+      vl from = source()
+      vl all = _choose(from)
+      vl isSafe = from._isSafe && _isSafe(key) && _isSafe(isBefore)
+      vl pairs = _keyedRows(all, key, isSafe)
+      _scanRows(all._columns, _sortedShortTexts(pairs, isBefore, direction, if (isSafe && pairs.size >= 10000) _parallel_threads() else 1), from._isSafe)
     })
   }
 
@@ -3521,6 +3574,12 @@ fn _compact[T](chosen: _Chosen[T]): _Chosen[T] = {
 }
 
 fn _sortedRows[T, K](all: _Chosen[T], key: (_Columns[T], Int) => K, isBefore: (K, K) => Bool, direction: Int, isSafe: Bool): Array[Int] = {
+  vl pairs = _keyedRows(all, key, isSafe)
+  _sortedKeys(pairs, isBefore, direction, if (isSafe && pairs.size >= 10000) _parallel_threads() else 1)
+}
+
+// The key of each row, with the row.
+fn _keyedRows[T, K](all: _Chosen[T], key: (_Columns[T], Int) => K, isSafe: Bool): Array[(K, Int)] = {
   vl columns = all._columns
   vl rows = all._rows
   vl size = rows.size
@@ -3537,13 +3596,255 @@ fn _sortedRows[T, K](all: _Chosen[T], key: (_Columns[T], Int) => K, isBefore: (K
     }
   )
   _resize(pairs, size)
-  vl threads = if (isSafe && pairs.size >= 10000) _parallel_threads() else 1
+  pairs
+}
+
+fn _sortedKeys[K](pairs: Array[(K, Int)], isBefore: (K, K) => Bool, direction: Int, threads: Int): Array[Int] =
   if (_isText[K]()) {
     if (threads > 1 && direction != 0) _sortedTexts(pairs, isBefore, direction < 0, threads)
     else _sortedPairs(pairs, isBefore, direction, threads)
   }
   else _sortedPairs(pairs, isBefore, direction, threads)
+
+// 1 for keys that are numbers, 2 for texts and 0 for others, or the negative one if the order goes down.
+fn _keyKind[T](goesDown: Bool): Int = {
+  vl kind = if (_hasRank[T]()) 1 else if (_isText[T]()) 2 else 0
+  if (goesDown) -kind else kind
 }
+
+fn _keyNumber[T](key: T): Long = if (_hasRank[T]()) _rank(key) else 0L
+fn _keyText[T](key: T): String = if (_isText[T]()) _asText(key) else ""
+
+// How to put several keys of a row into one number of 63 bits, or two of them,
+// whose order is that of the keys. For example, a day from 0 to 364 takes 9 bits,
+// and a text 8 for each byte. '_starts' has the lowest number, or how many bytes
+// all texts share, and '_ends' the highest number. If the keys need more than two
+// numbers, these only have the first bits, so '_isExact' is false: rows with the
+// same numbers still need a comparison.
+class _Fields(vl _kinds: Array[Int], vl _starts: Array[Long], vl _ends: Array[Long], vl _bits: Array[Int], vl _isExact: Bool)
+
+// What some values of a key have in common.
+class _Extent(mt _start: Long, mt _end: Long, mt _isEmpty: Bool, mt _endsWithZero: Bool)
+
+fn _fieldsOf[K](
+  pairs: Array[(K, Int)],
+  isReversed: Bool,
+  count: Int,
+  kind: Int => Int,
+  number: (K, Int) => Long,
+  text: (K, Int) => String,
+  threads: Int
+): _Fields = {
+  mt kinds = _room[Int](count)
+  mt starts = _room[Long](count)
+  mt ends = _room[Long](count)
+  mt bits = _room[Int](count)
+  mt isExact = true
+  mt left = 126
+  mt field = 0
+  while (field < count && isExact && pairs.size > 0) {
+    vl found = kind(field)
+    if (found == 0) isExact = false
+    else {
+      vl isNumber = found == 1 || found == -1
+      vl extent = if (isNumber) _numberExtent(pairs, field, number, threads) else _textExtent(pairs, field, text, threads)
+      vl start = extent._start
+      vl end = extent._end
+      vl needed = if (isNumber) _bitsOf(end - start) else if (end - start > 8L) 64 else (end - start).toInt * 8
+      if (needed > left || !isNumber && (end - start > 8L || extent._endsWithZero)) isExact = false
+      _push(kinds, if (isReversed) -found else found)
+      _push(starts, start)
+      _push(ends, end)
+      _push(bits, needed)
+      left = if (needed > left) 0 else left - needed
+    }
+    field += 1
+  }
+  _Fields(kinds, starts, ends, bits, isExact)
+}
+
+// How many bits a number has without the zeros at its start.
+fn _bitsOf(number: Long): Int = {
+  mt bits = 0
+  while (bits < 64 && number >>> bits != 0L) bits += 1
+  bits
+}
+
+fn _numberExtent[K](pairs: Array[(K, Int)], field: Int, number: (K, Int) => Long, threads: Int): _Extent = {
+  vl size = pairs.size
+  vl extents = _inParallel(_blocksFor(size), threads > 1, 100000L, false, () => _Extent(9223372036854775807L, -9223372036854775807L - 1L, true, false), (into, start, end) => {
+    mt lowest = into._start
+    mt highest = into._end
+    for (i : start * 1024 until (if (size - start * 1024 < (end - start) * 1024) size else end * 1024)) {
+      vl one = number(_get(pairs, i)[0], field)
+      if (one < lowest) lowest = one
+      if (one > highest) highest = one
+    }
+    into._start = lowest
+    into._end = highest
+    into._isEmpty = false
+  })
+  vl all = _get(extents, 0)
+  for (extent : extents) if (!extent._isEmpty) {
+    if (extent._start < all._start) all._start = extent._start
+    if (extent._end > all._end) all._end = extent._end
+  }
+  all
+}
+
+fn _textExtent[K](pairs: Array[(K, Int)], field: Int, text: (K, Int) => String, threads: Int): _Extent = {
+  vl size = pairs.size
+  vl first = text(_get(pairs, 0)[0], field)
+  vl length = _text_bytes(first)
+  vl extents = _inParallel(_blocksFor(size), threads > 1, 100000L, false, () => _Extent(length.toLong, 0L, true, false), (into, start, end) => {
+    mt shared = into._start.toInt
+    mt longest = into._end.toInt
+    mt endsWithZero = into._endsWithZero
+    for (i : start * 1024 until (if (size - start * 1024 < (end - start) * 1024) size else end * 1024)) {
+      vl one = text(_get(pairs, i)[0], field)
+      vl bytes = _text_bytes(one)
+      if (shared > 0) shared = _text_shared(first, one, shared)
+      if (bytes > longest) longest = bytes
+      // The number of such a text would be the same as that of one without its last byte.
+      if (bytes > 0 && _text_start(one, bytes - 1) == -9223372036854775807L - 1L) endsWithZero = true
+    }
+    into._start = shared.toLong
+    into._end = longest.toLong
+    into._endsWithZero = endsWithZero
+    into._isEmpty = false
+  })
+  vl all = _get(extents, 0)
+  for (extent : extents) if (!extent._isEmpty) {
+    if (extent._start < all._start) all._start = extent._start
+    if (extent._end > all._end) all._end = extent._end
+    if (extent._endsWithZero) all._endsWithZero = true
+  }
+  all
+}
+
+// Sorts rows by the numbers that '_Fields' describes, and compares the keys where these are the same.
+fn _sortedFields[K](
+  pairs: Array[(K, Int)],
+  isBefore: (K, K) => Bool,
+  fields: _Fields,
+  number: (K, Int) => Long,
+  text: (K, Int) => String,
+  threads: Int
+): Array[Int] = {
+  mt bits = 0
+  for (one : fields._bits) bits += one
+  vl isExact = fields._isExact
+  vl order = _sortedNumbers(_packed(pairs, fields, number, text, 0, threads), threads)
+  if (!isExact || bits > 63) {
+    vl seconds = if (bits > 63) _packed(pairs, fields, number, text, 63, threads) else _room[Long](0)
+    vl runs = _runsOf(order, 0, order.size, _room[Long](0))
+    if (threads > 1) _share(order)
+    vl sorting = _inParallel(runs.size, threads > 1, 100000L, false, () => _Cell(0), (into, start, end) =>
+      for (i : start until end) {
+        vl (from, to) = _get(runs, i)
+        if (seconds.size > 0) _sortRun(order, from, to, seconds)
+        if (!isExact) {
+          vl others = if (seconds.size > 0) _runsOf(order, from, to, seconds) else Array.fill(1, (from, to))
+          for (same : others) {
+            vl part = _part(order, same[0], same[1])
+            _sort(part, (a, b) => isBefore(_get(pairs, a[1])[0], _get(pairs, b[1])[0]))
+            for (k : 0 until part.size) _put(order, same[0] + k, _get(part, k))
+          }
+        }
+      }
+    )
+  }
+  for (one : order) yield _get(pairs, one[1])[1]
+}
+
+// These don't depend on the type of the keys, so a program has them only once.
+
+// Numbers with their indexes, in the order of the numbers.
+fn _sortedNumbers(numbers: Array[Long], threads: Int): Array[(Long, Int)] = {
+  vl order = Array.tabulate(numbers.size) { i => (_get(numbers, i), i) }
+  vl sort = (part: Array[(Long, Int)]) => _sortNumbers(part, one => one[0], false, false)
+  if (threads > 1) _sortWithThreads(order, (a, b) => a[0] < b[0], sort, threads) else sort(order)
+  order
+}
+
+// Short texts are numbers too. Longer ones have a way of their own.
+fn _sortedShortTexts(pairs: Array[(String, Int)], isBefore: (String, String) => Bool, direction: Int, threads: Int): Array[Int] = {
+  vl number = (key: String, field: Int) => 0L
+  vl text = (key: String, field: Int) => key
+  vl fields = _fieldsOf(pairs, false, 1, field => direction * 2, number, text, threads)
+  if (fields._isExact) _sortedFields(pairs, isBefore, fields, number, text, threads) else _sortedKeys(pairs, isBefore, direction, threads)
+}
+
+// Where elements have the same number, or the same one in 'seconds' if there are any.
+fn _runsOf(order: Array[(Long, Int)], from: Int, to: Int, seconds: Array[Long]): Array[(Int, Int)] = {
+  mt runs = _room[(Int, Int)](0)
+  vl hasSeconds = seconds.size > 0
+  mt start = from
+  while (start < to) {
+    vl first = _get(order, start)
+    mt end = start + 1
+    if (hasSeconds) while (end < to && _get(seconds, _get(order, end)[1]) == _get(seconds, first[1])) end += 1
+    else while (end < to && _get(order, end)[0] == first[0]) end += 1
+    if (end - start > 1) _push(runs, (start, end))
+    start = end
+  }
+  runs
+}
+
+fn _sortRun(order: Array[(Long, Int)], start: Int, end: Int, seconds: Array[Long]): Unit = {
+  vl part = _part(order, start, end)
+  _sortNumbers(part, one => _get(seconds, one[1]), false, false)
+  for (i : 0 until part.size) _put(order, start + i, _get(part, i))
+}
+
+// The 63 bits of the keys from 'skipped' on, for each row.
+fn _packed[K](pairs: Array[(K, Int)], fields: _Fields, number: (K, Int) => Long, text: (K, Int) => String, skipped: Int, threads: Int): Array[Long] = {
+  vl size = pairs.size
+  vl numbers = Array.fill(size, 0L)
+  if (threads > 1) _share(numbers)
+  vl packing = _inParallel(_blocksFor(size), threads > 1, 100000L, false, () => _Cell(0), (into, start, end) =>
+    for (block : start until end) _packBlock(pairs, numbers, fields, number, text, skipped, block * 1024, if (size - block * 1024 < 1024) size else (block + 1) * 1024)
+  )
+  numbers
+}
+
+fn _packBlock[K](
+  pairs: Array[(K, Int)],
+  numbers: Array[Long],
+  fields: _Fields,
+  number: (K, Int) => Long,
+  text: (K, Int) => String,
+  skipped: Int,
+  start: Int,
+  end: Int
+): Unit = {
+  mt place = 0  // where the bits of the key start
+  for (field : 0 until fields._bits.size) {
+    vl kind = _get(fields._kinds, field)
+    vl first = _get(fields._starts, field)
+    vl last = _get(fields._ends, field)
+    vl bits = _get(fields._bits, field)
+    vl from = if (place < skipped) skipped else place
+    vl until = if (place + bits > skipped + 63) skipped + 63 else place + bits
+    vl used = until - from
+    // Without any bits, all rows have the same value.
+    if (used > 0) {
+      vl dropped = place + bits - until
+      if (kind == 1) for (i : start until end) _pack(numbers, i, number(_get(pairs, i)[0], field) - first >>> dropped, used)
+      else if (kind == -1) for (i : start until end) _pack(numbers, i, last - number(_get(pairs, i)[0], field) >>> dropped, used)
+      else {
+        vl shared = first.toInt
+        vl flip = if (kind < 0) 9223372036854775807L else -9223372036854775807L - 1L
+        for (i : start until end) _pack(numbers, i, (_text_start(text(_get(pairs, i)[0], field), shared) ^ flip) >>> 64 - bits >>> dropped, used)
+      }
+    }
+    place += bits
+  }
+}
+
+// Adds the last bits of a value to a number.
+fn _pack(numbers: Array[Long], i: Int, value: Long, bits: Int): Unit =
+  _set(numbers, i, _get(numbers, i) << bits | value & (1L << bits) - 1L)
 
 fn _sortedPairs[K](pairs: Array[(K, Int)], isBefore: (K, K) => Bool, direction: Int, threads: Int): Array[Int] = {
   vl sort = (part: Array[(K, Int)]) =>
@@ -4238,7 +4539,24 @@ class _Grouped[K, T](_source: () => _Source[T], _isSafe: Bool, _keys: _Batch[T] 
     vl keys = _keys
     vl isSafe = _isSafe && _isSafe(first) && _isSafe(update) && _isSafe(finish) && _canShare[R]()
     Dataset(() => {
-      vl results = _groups(source(), isSafe, keys, first, update, finish)
+      vl results = _groups(source(), isSafe, keys, first, update, finish, (before, after) => before, false)
+      _scan(results._columns, results._size)
+    })
+  }
+
+  // Does the same. If 'canMerge', 'merge' puts together the states of some rows and of those after them.
+  fn _aggregateParts[A, R](
+    first: (_Columns[T], Int) => A,
+    update: (A, _Columns[T], Int) => A,
+    finish: (K, A) => R,
+    merge: (A, A) => A,
+    canMerge: Bool
+  ): Dataset[(K, R)] = {
+    vl source = _source
+    vl keys = _keys
+    vl isSafe = _isSafe && _isSafe(first) && _isSafe(update) && _isSafe(finish) && _canShare[R]()
+    Dataset(() => {
+      vl results = _groups(source(), isSafe, keys, first, update, finish, merge, canMerge)
       _scan(results._columns, results._size)
     })
   }
@@ -4250,47 +4568,113 @@ fn _groups[K, T, A, R](
   keys: _Batch[T] => Array[K],
   first: (_Columns[T], Int) => A,
   update: (A, _Columns[T], Int) => A,
-  finish: (K, A) => R
+  finish: (K, A) => R,
+  merge: (A, A) => A,
+  canMerge: Bool
 ): _Gathered[(K, R)] = {
   vl run = source._run
   vl blocks = source._blocks
   vl threads = if (isSafe && source._isSafe && blocks > 4) _parallel_threads() else 1
   vl groups = _newTable[K, A](0)
-  vl none = _room[Int](0)
   vl start = _parallel_clock()
   mt block = 0
   mt isLong = false
   while (block < blocks && !isLong) {
-    run(block, batch => {
-      _addRows(groups, batch, keys(batch), none, 0, batch._size, none, first, update)
-      true
-    })
+    _addBlock(groups, run, block, keys, first, update)
     block += 1
     if (threads > 1) {
       vl time = _parallel_clock() - start
       isLong = time > 100000L && time / block.toLong * (blocks - block).toLong > 400000L
     }
   }
-  if (isLong) _groupsWithThreads(source, threads * 2, keys, first, update, finish)
+  if (!isLong) _finished(groups, finish)
   else {
-    vl size = groups._keys.size
-    vl results = _columns[(K, R)](size)
-    for (i : 0 until size) {
-      vl key = _get(groups._keys, i)
-      _putRow(results, i, (key, finish(key, _get(groups._values, i))))
-    }
-    _resizeColumns(results, size)
-    _Gathered(results, size, size)
+    // With few groups, each thread can have all of them. It is slower to merge many of them.
+    vl most = (blocks - block) * 1024 / (threads * 64)
+    if (canMerge && groups._keys.size <= most && _mergeParts(groups, source, block, most * 4, keys, first, update, merge)) _finished(groups, finish)
+    else _groupsWithThreads(source, threads * 2, keys, first, update, finish)
   }
 }
 
+fn _addBlock[K, T, A](
+  groups: _Table[K, A],
+  run: (Int, _Batch[T] => Bool) => Bool,
+  block: Int,
+  keys: _Batch[T] => Array[K],
+  first: (_Columns[T], Int) => A,
+  update: (A, _Columns[T], Int) => A
+): Unit = {
+  vl none = _room[Int](0)
+  run(block, batch => {
+    _addRows(groups, batch, keys(batch), none, none, 0, batch._size, none, first, update)
+    true
+  })
+}
+
+fn _finished[K, A, R](groups: _Table[K, A], finish: (K, A) => R): _Gathered[(K, R)] = {
+  vl size = groups._keys.size
+  vl results = _columns[(K, R)](size)
+  for (i : 0 until size) {
+    vl key = _get(groups._keys, i)
+    _putRow(results, i, (key, finish(key, _get(groups._values, i))))
+  }
+  _resizeColumns(results, size)
+  _Gathered(results, size, size)
+}
+
+// The groups in some blocks that follow each other. There are none if they were too many.
+class _SomeGroups[K, A](vl _groups: _Table[K, A], mt _isFull: Bool)
+
+// Adds the groups of all blocks from 'start' on. Each thread finds those of parts
+// that follow each other, so merging these in order gives the usual order. If a
+// part has more than 'most' groups, this leaves 'groups' as they are and returns false.
+fn _mergeParts[K, T, A](
+  groups: _Table[K, A],
+  source: _Source[T],
+  start: Int,
+  most: Int,
+  keys: _Batch[T] => Array[K],
+  first: (_Columns[T], Int) => A,
+  update: (A, _Columns[T], Int) => A,
+  merge: (A, A) => A
+): Bool = {
+  vl run = source._run
+  vl parts = _inParallel(source._blocks - start, true, -1L, false, () => _SomeGroups(_newTable[K, A](0), false), (into, from, end) => {
+    vl found = into._groups
+    for (block : from until end) if (!into._isFull) {
+      _addBlock(found, run, start + block, keys, first, update)
+      if (found._keys.size > most) into._isFull = true
+    }
+  })
+  mt fits = true
+  for (part : parts) if (part._isFull) fits = false
+  if (fits) for (part : parts) _mergeInto(groups, part._groups, merge)
+  fits
+}
+
+fn _mergeInto[K, A](groups: _Table[K, A], others: _Table[K, A], merge: (A, A) => A): Unit =
+  for (i : 0 until others._keys.size) {
+    vl key = _get(others._keys, i)
+    vl state = _get(others._values, i)
+    vl hash = _hash(key)
+    vl slot = groups._slotOf(key, hash)
+    if (slot < 0) groups._appendNew(key, hash, state)
+    else {
+      vl states = groups._values
+      vl index = _entryAt(groups._groups, slot)
+      _put(states, index, merge(_take(states, index), state))
+    }
+  }
+
 // Adds the rows of a batch at the indexes from 'start' until 'end' in 'order', or
 // just these if 'order' is empty. 'starts' then gets the number of each group that
-// a row starts. Both ways share this loop, so that it is fast in both.
+// a row starts. Both ways share this loop, so that it is fast in both. With an order,
+// 'hashes' has those of the keys, unless it is empty.
 fn _addRows[K, T, A](
   groups: _Table[K, A],
   batch: _Batch[T],
   keys: Array[K],
+  hashes: Array[Int],
   order: Array[Int],
   start: Int,
   end: Int,
@@ -4300,11 +4684,12 @@ fn _addRows[K, T, A](
 ): Unit = {
   vl columns = batch._columns
   vl isOrdered = order.size > 0
+  vl isHashed = hashes.size > 0
   for (j : start until end) {
     vl i = if (isOrdered) _get(order, j) else j
     vl key = _get(keys, i)
     vl row = batch._at(i)
-    vl hash = _hash(key)
+    vl hash = if (isOrdered && isHashed) _get(hashes, i) else _hash(key)
     vl slot = groups._slotOf(key, hash)
     if (slot < 0) {
       if (isOrdered) _set(starts, i, groups._keys.size)
@@ -4321,11 +4706,12 @@ fn _addRows[K, T, A](
 // The rows of a batch, spread by the hashes of their keys. '_order' has the
 // indexes in the batch, and '_ends' where each part of it ends. '_starts' has the
 // number of the group in its part for a row that starts one, and -1 for others.
-class _Spread[K, T](vl _batch: _Batch[T], vl _keys: Array[K], vl _order: Array[Int], vl _ends: Array[Int], vl _starts: Array[Int]) {
+// '_hashes' is empty if it takes no longer to calculate them again.
+class _Spread[K, T](vl _batch: _Batch[T], vl _keys: Array[K], vl _hashes: Array[Int], vl _order: Array[Int], vl _ends: Array[Int], vl _starts: Array[Int]) {
   // Adds the rows of a part, and returns how many groups they start.
   fn _addTo[A](groups: _Table[K, A], part: Int, first: (_Columns[T], Int) => A, update: (A, _Columns[T], Int) => A): Int = {
     vl before = groups._keys.size
-    _addRows(groups, _batch, _keys, _order, _startOf(part), _get(_ends, part), _starts, first, update)
+    _addRows(groups, _batch, _keys, _hashes, _order, _startOf(part), _get(_ends, part), _starts, first, update)
     groups._keys.size - before
   }
 
@@ -4361,7 +4747,10 @@ class _Spread[K, T](vl _batch: _Batch[T], vl _keys: Array[K], vl _order: Array[I
 class _Groups[K, A](vl _keys: Array[K], vl _states: Array[A], vl _counts: Array[Int])
 
 fn _spreadKeys[K, T](batch: _Batch[T], keys: Array[K], count: Int): _Spread[K, T] = {
-  vl parts = Array.tabulate(keys.size) { i => (_hash(_get(keys, i)) & 2147483647) % count }
+  vl hashes = if (_hasRank[K]()) _room[Int](0) else Array.tabulate(keys.size) { i => _hash(_get(keys, i)) }
+  vl parts =
+    if (_hasRank[K]()) Array.tabulate(keys.size) { i => (_hash(_get(keys, i)) & 2147483647) % count }
+    else Array.tabulate(keys.size) { i => (_get(hashes, i) & 2147483647) % count }
   vl ends = Array.fill(count, 0)
   for (part : parts) _set(ends, part, _get(ends, part) + 1)
   mt sum = 0
@@ -4376,7 +4765,7 @@ fn _spreadKeys[K, T](batch: _Batch[T], keys: Array[K], count: Int): _Spread[K, T
     _set(order, place, i)
     _set(ends, part, place + 1)
   }
-  _Spread(batch, keys, order, ends, Array.fill(keys.size, -1))
+  _Spread(batch, keys, hashes, order, ends, Array.fill(keys.size, -1))
 }
 
 // Each group belongs to one thread, which sees its rows in the usual order. So the

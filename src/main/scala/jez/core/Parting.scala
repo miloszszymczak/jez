@@ -13,11 +13,12 @@ import scala.collection.mutable
   * `isObserved` says for which types a program can notice how long a local keeps its value.
   */
 private final class Parting(program: Program, isObserved: Type => Boolean):
+  private val quickTypes = QuickTypes(program)
   private var names = 0
 
   /** Changes a function. What gives a variable a new value from its old one waits until `Counting` has taken the old value out. */
   def change(function: Function): Function =
-    val types = QuickTypes(program).localsOf(function)
+    val types = quickTypes.localsOf(function)
     val fixed = Parting.fixedIn(function)
     function.copy(body = change(function.body, types.get, fixed, isWaiting = (name, value) => types.get(name).exists(program.isCounted) && Parting.reads(value, name)))
 

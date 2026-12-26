@@ -205,3 +205,34 @@ class SemanticsSuite extends ProgramChecks:
         |}""".stripMargin
     for mode <- BuildMode.values do assertEquals(run(source, mode), Outcome(0, "true 0 0 false true false\n" * 9, ""), mode)
   }
+
+  test("a value of a map changes in place, also if the map changes meanwhile") {
+    val source =
+      """fn change(m: MtMap[String, Int], what: Int): Int = {
+        |  if (what == 1) m.remove("a")
+        |  if (what == 2) { m.remove("a"); m["z"] = 5 }
+        |  if (what == 3) for (i : 0 until 1000) m["k$i"] = i
+        |  if (what == 4) m.clear()
+        |  10
+        |}
+        |fn key(): String = { print("key"); "a" }
+        |fn main(): Unit = {
+        |  for (what : 0 until 5) {
+        |    vl m = MtMap("a" -> 1, "b" -> 2, "c" -> 3)
+        |    m["a"] += change(m, what)
+        |    print("${m["a"]} ${m.size} ${m.get("b")} ${m.get("c")} ${m.get("z")}")
+        |  }
+        |  vl texts = MtMap("a" -> "x")
+        |  texts[key()] += "y"
+        |  vl kept = texts.toMap
+        |  texts["a"] += "z"
+        |  print("$texts $kept")
+        |  vl numbers = MtMap(1 -> 1)
+        |  numbers[2] += 1
+        |}""".stripMargin
+    val expected = List("11 3 Some(2) Some(3) None", "11 3 Some(2) Some(3) None", "11 4 Some(2) Some(3) Some(5)", "11 1003 Some(2) Some(3) None", "11 1 None None None", "key", "MtMap(a -> xyz) Map(a -> xy)")
+    for mode <- BuildMode.values do
+      val outcome = run(source, mode)
+      assertEquals((outcome.status, outcome.output), (1, lines(expected)), mode)
+      assertEquals(outcome.errors.linesIterator.next(), "test.jez:21:3: there is no key '2'")
+  }

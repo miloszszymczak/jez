@@ -131,7 +131,7 @@ object Expr:
     * character of a string, as long as `goesOn` is true. If `values` is an
     * `Option`, this evaluates it again each time until it is `None`.
     */
-  final case class ForEach(variable: Variable, values: Expr, body: Expr, goesOn: Option[Expr] = None) extends Expr:
+  final case class ForEach(variable: Variable, values: Expr, body: Expr, goesOn: Option[Expr] = None)(val span: Option[Span] = None) extends Expr:
     def tpe = Type.Unit
 
   /** The array of the values that `Collect` adds to `result` in `body`. `size` is how many there may be. */
@@ -187,7 +187,7 @@ object Expr:
   /** The cases cover every value. */
   final case class Match(value: Expr, cases: List[Branch]) extends Expr:
     def tpe = cases.head.body.tpe
-  final case class While(condition: Expr, body: Expr) extends Expr:
+  final case class While(condition: Expr, body: Expr)(val span: Option[Span] = None) extends Expr:
     def tpe = Type.Unit
 
   /** Evaluates all the values before it writes anything. */
@@ -280,6 +280,9 @@ enum Operation:
 
   /** Whether a type is `Float`, which is known then too. */
   case IsFloat(tpe: Type)
+
+  /** Whether calculations with whole numbers wrap around, which only release builds do. */
+  case Wraps
 
   /** Stops the program where the library was called, because a result doesn't fit in a type. Release builds go on. */
   case TooBig(tpe: Type)

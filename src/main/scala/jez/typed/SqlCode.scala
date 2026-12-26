@@ -64,7 +64,7 @@ final class SqlCode(json: JsonCode):
       val one =
         if isOption(element) then Expr.If(call("_sql_is_null", rows, number(-1)), some(none(inner)), ifPresent(item, inner)(found => some(some(found)))(none(element)))
         else item
-      val loop = Expr.While(call("_sql_next_item", rows), ifPresent(one, element)(found => Expr.Collect(items, found))(Expr.UnitValue))
+      val loop = Expr.While(call("_sql_next_item", rows), ifPresent(one, element)(found => Expr.Collect(items, found))(Expr.UnitValue))()
       val all = Variable("all", Type.array(element), mutable = false)
       val made = Expr.If(call("_sql_is_right", rows), some(json.madeFrom(data, Expr.Read(all))), none(tpe))
       Expr.Block(List(Statement.Define(all, Expr.Collected(items, element, Some(call("_sql_items", rows, place)), loop))), made)
@@ -126,7 +126,7 @@ final class SqlCode(json: JsonCode):
           val element = JsonCode.elementOf(known.asInstanceOf[Type.Data])
           val items = Variable("items", call("_roomForValues").tpe, mutable = true)
           val item = Variable("item", element, mutable = false)
-          val loop = Expr.ForEach(item, given_, Expr.Collect(items, value(element, Expr.Read(item))))
+          val loop = Expr.ForEach(item, given_, Expr.Collect(items, value(element, Expr.Read(item))))()
           call("_manyValues", Expr.Collected(items, call("_emptyValue").tpe, None, loop))
         case ('w', _)       => call("_wholeValue", Expr.Convert(given_, Type.Long)(nowhere))
         case ('r' | 'f', _) => call("_realValue", if known == Type.Double then given_ else Expr.Convert(given_, Type.Double)(nowhere))

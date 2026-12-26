@@ -13,18 +13,38 @@ import scala.collection.mutable
   */
 object Loops:
 
-  def simplify(program: Program): Program =
-    program.copy(functions = program.functions.map(f => f.copy(body = LoopChecks(program, f).simplify())))
+  /** `report` gets why a loop still checks indexes. */
+  def simplify(program: Program, report: Option[Report] = None): Program =
+    val quickTypes = QuickTypes(program)
+    val externals = program.externals.map(_.name).toSet
+    val functions = program.functions.map(f => f.name -> f).toMap
+    val quiet = mutable.Map.empty[String, Boolean]
 
-private final class LoopChecks(program: Program, function: Function):
+    // A helper that only computes values can't invalidate a length or replace
+    // a row. Do not move the call itself, even if it may fail or never return.
+    def readsOnly(expr: Expr): Boolean = expr match
+      case Expr.Call(name, args) => helper(name) && args.forall(readsOnly)
+      case _: (Expr.Local | Expr.Global | Expr.Int32Const | Expr.IntConst | Expr.Float32Const | Expr.Float64Const | Expr.BoolConst) => true
+      case _: (Expr.Binary | Expr.Checked | Expr.Convert | Expr.Let | Expr.If | Expr.Field | Expr.Element | Expr.Length) => expr.parts.forall(readsOnly)
+      case _ => false
+
+    def helper(name: String): Boolean = quiet.getOrElse(name, {
+      quiet(name) = false // stop at recursive calls
+      val answer = functions.get(name).exists(f => readsOnly(f.body))
+      quiet(name) = answer
+      answer
+    })
+
+    def allowsChecks(name: String): Boolean = externals(name) || helper(name)
+    program.copy(functions = program.functions.map(f => f.copy(body = LoopChecks(program, quickTypes, allowsChecks, report, f).simplify())))
+
+private final class LoopChecks(program: Program, quickTypes: QuickTypes, allowsChecks: String => Boolean, report: Option[Report], function: Function):
 
   /** Copying a longer body costs more than it gains. */
   private val longestBody = 300
 
   /** What is known about the types of locals. */
   private val types = mutable.Map.from(function.params.map(p => p.name -> p.tpe))
-  private val quickTypes = QuickTypes(program)
-  private val externals = program.externals.map(_.name).toSet
 
   def simplify(): Expr = simplify(function.body)
 
@@ -40,30 +60,57 @@ private final class LoopChecks(program: Program, function: Function):
         Expr.Let(name, simple, simplify(body))
       case Expr.LetMutable(counter, start, loop) =>
         val first = named(counter, start)
-        val inner = simplify(loop)
+        val inner = loop match
+          case one: Expr.While => one.mapParts(simplify)
+          case other           => simplify(other)
         val checked = Expr.LetMutable(counter, first, inner)
-        roundOf(counter, inner).flatMap(withoutChecks(counter, first, _, checked)).getOrElse(checked)
+        roundOf(counter, inner) match
+          case Some(round) => withoutChecks(counter, first, round, checked).getOrElse(checked)
+          case None =>
+            inner match
+              case loop: Expr.While => noteOther(loop)
+              case _                => ()
+            checked
+      case loop: Expr.While =>
+        noteOther(loop)
+        loop.mapParts(simplify)
       case other => other.mapParts(simplify)
+
+  /** Reports about a loop that isn't one over a range with steps of 1 or over elements. */
+  private def noteOther(loop: Expr.While): Unit =
+    if report.isDefined && !hasLoop(loop.condition) && !hasLoop(loop.body) then
+      noteChecks(loop.place, checksIn(loop), "only a 'for' over a range with steps of 1 or over elements can check them before it starts")
+
+  private def noteChecks(place: Option[Place], count: Int, reason: => String): Unit =
+    for report <- report; place <- place if count > 0 do
+      report.add(place, s"the loop checks ${if count == 1 then "an index" else s"$count indexes"} in each round, because $reason")
+
+  /** How many indexes an expression checks itself. */
+  private def checksIn(expr: Expr): Int =
+    val own = expr match
+      case Expr.Let(_, Expr.If(Expr.Binary(BinaryOp.UnsignedLess, index, Expr.Length(_)), same, _), _) if same == index => 1
+      case _                                                                                                          => 0
+    own + expr.parts.map(checksIn).sum
 
   /** One round of a loop. `last` is the largest value of the counter, as an `Int64`,
     * and `rebuild` makes the loop from another body.
     */
-  private final case class Round(name: String, body: Expr, last: Expr, rebuild: Expr => Expr)
+  private final case class Round(name: String, body: Expr, last: Expr, place: Option[Place], rebuild: Expr => Expr)
 
   /** Recognizes the loops that `jez.lower` makes for ranges with a step of 1 and for elements. */
   private def roundOf(counter: String, loop: Expr): Option[Round] =
     val one = Expr.Int32Const(1)
     val next = Expr.Assign(counter, Expr.Binary(BinaryOp.WrappingAdd, Expr.Local(counter), one))
     loop match
-      case Expr.While(test @ Expr.Binary(BinaryOp.SignedLess, Expr.Local(`counter`), end), Expr.Then(Expr.Let(name, Expr.Local(`counter`), body), `next`))
+      case loop @ Expr.While(test @ Expr.Binary(BinaryOp.SignedLess, Expr.Local(`counter`), end), Expr.Then(Expr.Let(name, Expr.Local(`counter`), body), `next`))
           if isInt32(end) =>
         val last = Expr.Binary(BinaryOp.WrappingSub, wide(end), Expr.IntConst(1))
-        Some(Round(name, body, last, changed => Expr.While(test, Expr.Then(Expr.Let(name, Expr.Local(counter), changed), next))))
-      case Expr.While(
+        Some(Round(name, body, last, loop.place, changed => Expr.While(test, Expr.Then(Expr.Let(name, Expr.Local(counter), changed), next))(loop.place)))
+      case loop @ Expr.While(
             Expr.Then(Expr.Let(name, Expr.Local(`counter`), body), rest @ Expr.If(Expr.Binary(BinaryOp.Equal, Expr.Local(`counter`), last), _, Expr.Then(`next`, _))),
             Expr.UnitConst
           ) if isInt32(last) =>
-        Some(Round(name, body, wide(last), changed => Expr.While(Expr.Then(Expr.Let(name, Expr.Local(counter), changed), rest), Expr.UnitConst)))
+        Some(Round(name, body, wide(last), loop.place, changed => Expr.While(Expr.Then(Expr.Let(name, Expr.Local(counter), changed), rest), Expr.UnitConst)(loop.place)))
       case _ => None
 
   private def isInt32(expr: Expr): Boolean = expr match
@@ -90,11 +137,21 @@ private final class LoopChecks(program: Program, function: Function):
     val body = round.body
     // The end of the loop is a local or a constant, but a mutable local could change in the body.
     val changed = assignedIn(body) ++ boundIn(body)
-    val isSimple = isInt32(start) && sizeOf(body) <= longestBody && !hasLoop(body) && isQuiet(body) && !changed.exists(readsLocal(round.last, _))
-    if !isSimple then None
+    def problem: Option[String] =
+      if hasLoop(body) then Some("another loop is inside of it")
+      else if !isInt32(start) then Some("it doesn't count in 'Int'")
+      else if sizeOf(body) > longestBody then Some("a second copy of its long body would cost more than that")
+      else if changed.exists(readsLocal(round.last, _)) then Some("its end can change")
+      else Option.when(!isQuiet(body))(s"${changing(body).fold("its body")(name => s"'$name'")} could change what it reads")
+    if problem.isDefined then
+      if report.isDefined && !hasLoop(body) then noteChecks(round.place, checksIn(body), problem.get)
+      None
     else
       val steps = mutable.ListBuffer.empty[Step]
       val fast = removing(body, round.name, wide(start), round.last, changed, steps)
+      for report <- report; place <- round.place if steps.nonEmpty do 
+        report.add(place, s"the loop checks ${if checksIn(fast) == 0 then "its" else "some"} indexes once, before it starts")
+      if report.isDefined then noteChecks(round.place, checksIn(fast), "what it reads there depends on more than the number of the round")
       Option.when(steps.nonEmpty) {
         // Names of data must be unique in a function, so each copy gets its own.
         val test = renamed(testing(steps.toList), "?")
@@ -153,7 +210,7 @@ private final class LoopChecks(program: Program, function: Function):
         indexOf(index) match
           case Some(Index.Fixed(fixed)) if steps.contains(Step.Test(Expr.Binary(BinaryOp.UnsignedLess, fixed, Expr.Length(place)))) =>
             before += name
-            steps += Step.Read(name, Expr.Element(place, fixed))
+            steps += Step.Read(name, Expr.Element(place, fixed)(value.isSteady))
             remove(rest)
           case _ => Expr.Let(name, remove(value), remove(rest))
       case Expr.Let(name, value, rest) =>
@@ -184,13 +241,18 @@ private final class LoopChecks(program: Program, function: Function):
 
   /** Whether an expression surely gives no array or object another reference than before. */
   private def isQuiet(expr: Expr): Boolean = !exists(expr) {
-    case Expr.Call(name, _)           => !externals(name)
+    case Expr.Call(name, _)           => !allowsChecks(name)
     case _: (Expr.Append | Expr.AppendTo | Expr.Take | Expr.Put | Expr.Resize) => true
     case Expr.Assign(name, _)         => !types.get(name).exists(!program.isCounted(_))
-    case Expr.SetElement(place, _, _) => !typeOf(Expr.Element(place, Expr.Int32Const(0))).exists(!program.isCounted(_))
+    case Expr.SetElement(place, _, _) => !typeOf(Expr.Element(place, Expr.Int32Const(0))()).exists(!program.isCounted(_))
     case Expr.Store(place, caseIndex, index, _) => !typeOf(Expr.Field(place, caseIndex, index)).exists(!program.isCounted(_))
     case _                            => false
   }
+
+  /** A function that keeps an expression from being quiet, with the name that it has in the source. */
+  private def changing(expr: Expr): Option[String] = expr match
+    case Expr.Call(name, _) if !allowsChecks(name) => Some(name.takeWhile(c => c != ' ' && c != '['))
+    case other                                     => other.parts.view.flatMap(changing).headOption
 
   private def typeOf(expr: Expr): Option[Type] = quickTypes.of(expr, types.get)
 

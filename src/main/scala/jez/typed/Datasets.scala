@@ -21,8 +21,13 @@ private final class Aggregates(val element: Type, val names: Datasets.Names, val
   var states: List[Aggregates.State] = Nil
 
 private object Aggregates:
-  /** `first` makes a state from a row, and `next` a new one from `variable` and another row. */
-  final case class State(variable: Variable, first: Datasets.OnRow, next: Datasets.OnRow)
+  /** `first` makes a state from a row, and `next` a new one from `variable` and another row.
+    * `merge` makes one from the states of some rows and of those after them, if that gives exactly the same.
+    */
+  final case class State(variable: Variable, first: Datasets.OnRow, next: Datasets.OnRow, merge: Option[Merge])
+
+  /** `wraps` says that it is only the same if calculations wrap around. Others can stop the program at another row. */
+  final case class Merge(wraps: Boolean, merged: (Expr, Expr) => Expr)
 
 /** The windows in one `map`. */
 private final class Windows(val element: Type, val names: Datasets.Names, val scope: Scope):
@@ -277,7 +282,7 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
               val size = bodies.check(count.value, Type.Int, scope)
               overRows(data) { (rows, names, prefix) =>
                 ordered(keys, elementOf(rows), names, prefix, "top", scope) match
-                  case Some((key, isBefore)) if size != Expr.Invalid => method(rows, "_topWith", List(key.body.tpe), List(size, function(key), isBefore), span)
+                  case Some((key, isBefore, _, _)) if size != Expr.Invalid => method(rows, "_topWith", List(key.body.tpe), List(size, function(key), isBefore), span)
                   case _                                             => Expr.Invalid
               }
             case _ => bodies.invalid("'top' takes how many rows, and what to sort them by, as in 'top(10, desc(price))'", span)
@@ -341,7 +346,7 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
       case _ => Expr.Invalid
 
   /** The keys to sort by, from first to last, and whether each one goes down. */
-  private def ordered(args: List[syntax.Argument], element: Type, names: Names, prefix: List[Int], what: String, scope: Scope): Option[(OnRow, Expr)] =
+  private def ordered(args: List[syntax.Argument], element: Type, names: Names, prefix: List[Int], what: String, scope: Scope): Option[(OnRow, Expr.Lambda, Boolean, List[Expr])] =
     val keys = args.map { arg =>
       if arg.name.isDefined then errors.report(s"'$what' has no parameter '${arg.name.get}'", arg.span)
       val (value, goesDown) = arg.value match
@@ -370,8 +375,33 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
           tests.init.foldRight(less(a, b): Expr) { case ((a, b), others) =>
             Expr.If(less(a, b), Expr.Bool(true), Expr.If(less(b, a), Expr.Bool(false), others))
           }
-      (code, Expr.Lambda(List(left, right), isBefore))
+      // Several large numbers don't fit in one, and comparing them is faster than sorting by two.
+      val types = keys.map(_._1.body.tpe.known)
+      def isShort(tpe: Type) = tpe == Type.Int || tpe == Type.Char || tpe.onlyStores && !tpe.isDecimal && tpe != Type.Half
+      val packs = keys.length > 1 && (types.forall(isShort) || types.contains(Type.String) && (types.head.isNumeric || types.head == Type.Char || types.head == Type.String))
+      (code, Expr.Lambda(List(left, right), isBefore), packs, fields(code.body.tpe, keys.map((code, goesDown) => (code.body.tpe, goesDown))))
     }
+
+  /** What the library needs to turn several keys, or a text, into one number: how many keys there are, and functions that
+    * give the kind of each one, and its value as a number or a text. A kind is negative if the order goes down.
+    */
+  private def fields(all: Type, keys: List[(Type, Boolean)]): List[Expr] =
+    def perField(before: List[Variable], none: Expr)(value: (Type, Int) => Expr): Expr =
+      val field = Variable("field", Type.Int, mutable = false)
+      val body = keys.map(_._1).zipWithIndex.foldRight(none) { case ((tpe, index), others) =>
+        val isThis = Expr.Builtin(Operation.SameValue, List(Expr.Read(field), Expr.WholeNumber(index, Type.Int)), Type.Bool)
+        Expr.If(isThis, value(tpe, index), others)
+      }
+      Expr.Lambda(before :+ field, body)
+    def inKey(name: String, none: Expr) =
+      val key = Variable("key", all, mutable = false)
+      perField(List(key), none)((tpe, index) => helper(name, List(tpe), List(part(Expr.Read(key), index, keys.length)), Span(0, 0)))
+    List(
+      Expr.WholeNumber(keys.length, Type.Int),
+      perField(Nil, Expr.WholeNumber(0, Type.Int))((tpe, index) => helper("_keyKind", List(tpe), List(Expr.Bool(keys(index)._2)), Span(0, 0))),
+      inKey("_keyNumber", Expr.WholeNumber(0, Type.Long)),
+      inKey("_keyText", Expr.Text(""))
+    )
 
   private def sorted(data: Expr, args: List[syntax.Argument], names: Names, prefix: List[Int], span: Span, scope: Scope): Expr =
     val (reversing, keys) = args.partition(_.name.contains("reverse"))
@@ -383,22 +413,25 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
         // Without a key, the rows need an order of their own.
         ordered(List(bare(syntax.Expr.ShortLambda(1, syntax.Expr.Placeholder(0)(using span))(using span))), element, names, prefix, "sorted", scope)
     order match
-      case Some((key, isBefore: Expr.Lambda)) if !reverse.contains(Expr.Invalid) =>
+      case Some((key, isBefore, packs, fields)) if !reverse.contains(Expr.Invalid) =>
         // The library can sort faster if it knows that there is only one key.
         val direction = keys match
           case List(syntax.Argument(_, syntax.Expr.Call(syntax.Expr.Name("desc"), _), _)) => -1
           case Nil | List(_)                                                             => 1
           case _                                                                         => 0
         def number(value: Int) = Expr.WholeNumber(value, Type.Int)
-        def sort(test: Expr, direction: Expr) = method(data, "_sortedWith", List(key.body.tpe), List(function(key), test, direction), span)
+        def sort(test: Expr, direction: Expr, isReversed: Expr) =
+          if packs then method(data, "_sortedByFields", List(key.body.tpe), List(function(key), test, isReversed) ++ fields, span)
+          else if key.body.tpe.known == Type.String then method(data, "_sortedByText", Nil, List(function(key), test, direction), span)
+          else method(data, "_sortedWith", List(key.body.tpe), List(function(key), test, direction), span)
         reverse match
-          case None => sort(isBefore, number(direction))
+          case None => sort(isBefore, number(direction), Expr.Bool(false))
           case Some(value) =>
             val flag = Variable("reverse", Type.Bool, mutable = false)
             val List(a, b) = isBefore.params.map(param => Variable(param.name, param.tpe, mutable = false))
             def test(first: Variable, second: Variable) =
               Bodies.renamed(Bodies.renamed(isBefore.body, isBefore.params.head, first), isBefore.params.last, second)
-            Expr.Block(List(Statement.Define(flag, value)), sort(Expr.Lambda(List(a, b), Expr.If(Expr.Read(flag), test(b, a), test(a, b))), Expr.If(Expr.Read(flag), number(-direction), number(direction))))
+            Expr.Block(List(Statement.Define(flag, value)), sort(Expr.Lambda(List(a, b), Expr.If(Expr.Read(flag), test(b, a), test(a, b))), Expr.If(Expr.Read(flag), number(-direction), number(direction)), Expr.Read(flag)))
       case _ => Expr.Invalid
 
   /** The parts of a tuple with the names that `as` gives them. A column keeps its own name. */
@@ -502,7 +535,19 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
       val result = tuple(values)
       val (first, update, finish) = folding(aggregates, result, List(key))
       val state = first.asInstanceOf[Expr.Lambda].body.tpe
-      val keyed = method(data, "_aggregate", List(state, result.tpe), List(first, update, finish), span)
+      val merges = aggregates.states.flatMap(_.merge)
+      val keyed =
+        if isChunked(data.tpe) || merges.length < aggregates.states.length then method(data, "_aggregate", List(state, result.tpe), List(first, update, finish), span)
+        else
+          val List(before, after) = List("before", "after").map(Variable(_, state, mutable = false))
+          val merged = merges.zipWithIndex.map { (merge, index) =>
+            val states = List(before, after).map(all => part(Expr.Read(all), index, merges.length))
+            val variables = states.map(state => Variable("state", state.tpe, mutable = false))
+            Expr.Block(variables.zip(states).map(Statement.Define(_, _)), merge.merged(Expr.Read(variables.head), Expr.Read(variables.last)))
+          }
+          val merging = Expr.Lambda(List(before, after), if merged.isEmpty then Expr.Bool(true) else tuple(merged))
+          val canMerge = if merges.exists(_.wraps) then Expr.Builtin(Operation.Wraps, Nil, Type.Bool) else Expr.Bool(true)
+          method(data, "_aggregateParts", List(state, result.tpe), List(first, update, finish, merging, canMerge), span)
       val names = Some(itemNames(parts.map(_._2).zip(values.map(_.tpe))))
       if isChunked(data.tpe) then withNames(keyed, names, None) else withNames(withoutKey(keyed), names, Some(keyed))
 
@@ -544,23 +589,28 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
     else
       val element = aggregates.element
       def constant(value: Expr) = OnRow(Variable("row", element, mutable = false), value)
-      def state(name: String, first: OnRow)(next: Expr => OnRow): Expr =
+      def state(name: String, first: OnRow, merge: Option[Aggregates.Merge] = None)(next: Expr => OnRow): Expr =
         val variable = Variable(name, first.body.tpe, mutable = false)
-        aggregates.states :+= Aggregates.State(variable, first, next(Expr.Read(variable)))
+        aggregates.states :+= Aggregates.State(variable, first, next(Expr.Read(variable)), merge)
         Expr.Read(variable)
-      def counted = state("count", constant(Expr.WholeNumber(1, Type.Int))) { before =>
-        constant(Expr.Arithmetic(ArithmeticOp.Add, before, Expr.WholeNumber(1, Type.Int))(span))
-      }
+      def plus(first: Expr, second: Expr) = Expr.Arithmetic(ArithmeticOp.Add, first, second)(span)
+      val one = Expr.WholeNumber(1, Type.Int)
+      def counted = state("count", constant(one), Some(Aggregates.Merge(wraps = false, plus)))(before => constant(plus(before, one)))
       if name == "count" then counted
       else
         val code = onRow(args.head.value, element, aggregates.names, None, aggregates.scope.copy(rows = None))
         val tpe = code.body.tpe.known
-        def added(code: OnRow) = state("sum", code)(before => code.copy(body = bodies.calculated("+", before, code.body, span)))
-        def choosing(isBefore: (Expr, Expr) => Expr) = state(name, code) { before =>
-          val value = Variable("value", tpe, mutable = false)
-          val choice = Expr.If(isBefore(Expr.Read(value), before), Expr.Read(value), before)
-          code.copy(body = Expr.Block(List(Statement.Define(value, code.body)), choice))
-        }
+        // Decimal numbers can be rounded in another way if their order changes.
+        val mergedSum = Option.when(tpe.isWhole)(Aggregates.Merge(wraps = true, plus))
+        def added(code: OnRow) = state("sum", code, mergedSum.filter(_ => code.body.tpe.known == tpe))(before => code.copy(body = bodies.calculated("+", before, code.body, span)))
+        def choosing(isBefore: (Expr, Expr) => Expr) =
+          def choice(before: Expr, value: Expr) = Expr.If(isBefore(value, before), value, before)
+          // A type of the program could have an order that isn't one.
+          val merge = Option.when(tpe.isOrdered)(Aggregates.Merge(wraps = false, choice))
+          state(name, code, merge) { before =>
+            val value = Variable("value", tpe, mutable = false)
+            code.copy(body = Expr.Block(List(Statement.Define(value, code.body)), choice(before, Expr.Read(value))))
+          }
         def less(first: Expr, second: Expr) = Expr.Builtin(Operation.Less, List(first, second), Type.Bool)
         def sketch(function: String, types: List[Type], args: List[Expr]) =
           call(Library.standard.function(Datasets.sketches, function), None, types, args, span)
@@ -581,8 +631,8 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
             case "sum"                                        => added(code)
             case "min"                                        => choosing(less)
             case "max"                                        => choosing((value, before) => less(before, value))
-            case "first"                                      => state(name, code)(constant)
-            case "last"                                       => state(name, code)(_ => code)
+            case "first"                                      => state(name, code, Some(Aggregates.Merge(wraps = false, (first, _) => first)))(constant)
+            case "last"                                       => state(name, code, Some(Aggregates.Merge(wraps = false, (_, last) => last)))(_ => code)
             case "avg" if tpe.isExact => bodies.calculated("/", added(code), counted, span)
             case "avg" =>
               val total = added(if tpe == Type.Double then code else code.copy(body = Expr.Convert(code.body, Type.Double)(span)))
@@ -883,7 +933,7 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
       val codes = parts.map(arg => onRow(arg.value, element, windows.names, None, scope.copy(rows = None)))
       for (code, arg) <- codes.zip(parts) if code.body != Expr.Invalid do typer.whenKnown(typer.checkKey(code.body.tpe, arg.span))
       val keys = ordered(order, element, windows.names, Nil, "orderBy", scope.copy(rows = None))
-      keys.filter(_ => !codes.exists(_.body == Expr.Invalid)).map { (key, isBefore) =>
+      keys.filter(_ => !codes.exists(_.body == Expr.Invalid)).map { (key, isBefore, _, _) =>
         val partition = together(codes, element)
         val made = helper(
           "_window",

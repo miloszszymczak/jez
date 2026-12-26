@@ -944,10 +944,10 @@ static const char *find_steadily(const char *from, const char *end, const char *
   return found;
 }
 
-int32_t jez_text_find(const Text *text, const Text *part, int32_t start) {
+static int32_t find_between(const char *bytes, int32_t start, int32_t stop, const Text *part) {
   if (part->length == 0) return start;
-  const char *from = text->bytes + start;
-  const char *end = text->bytes + text->length;
+  const char *from = bytes + start;
+  const char *end = bytes + stop;
   // Fast for usual texts. In one such as "aaaaaaaa", most places look right at first, so that is given up after some work.
   int64_t work = 0;
   while (end - from >= part->length) {
@@ -955,16 +955,18 @@ int32_t jez_text_find(const Text *text, const Text *part, int32_t start) {
     if (from == NULL) return -1;
     int32_t right = 1;
     while (right < part->length && from[right] == part->bytes[right]) right++;
-    if (right == part->length) return (int32_t)(from - text->bytes);
+    if (right == part->length) return (int32_t)(from - bytes);
     from++;
     work += right;
-    if (work > 4096 && work / 16 > from - text->bytes - start) {
+    if (work > 4096 && work / 16 > from - bytes - start) {
       const char *found = find_steadily(from, end, part->bytes, part->length);
-      return found == NULL ? -1 : (int32_t)(found - text->bytes);
+      return found == NULL ? -1 : (int32_t)(found - bytes);
     }
   }
   return -1;
 }
+
+int32_t jez_text_find(const Text *text, const Text *part, int32_t start) { return find_between(text->bytes, start, text->length, part); }
 
 bool jez_text_starts(const Text *text, const Text *part) {
   return text->length >= part->length && memcmp(text->bytes, part->bytes, (size_t)part->length) == 0;
@@ -1057,11 +1059,13 @@ bool jez_text_is_whole(const Text *text, int32_t bits) {
 }
 
 // Numbers that only fit in 64 bits without a sign give these bits.
-int64_t jez_text_to_whole(const Text *text) {
+static int64_t to_whole(const char *bytes, int32_t length) {
   int64_t result = 0;
-  if (!read_whole(text->bytes, text->length, 64, &result)) read_whole(text->bytes, text->length, -64, &result);
+  if (!read_whole(bytes, length, 64, &result)) read_whole(bytes, length, -64, &result);
   return result;
 }
+
+int64_t jez_text_to_whole(const Text *text) { return to_whole(text->bytes, text->length); }
 
 // Whether the text is a number as jez writes it, or one like it.
 static bool is_decimal(const char *at, int32_t length) {
@@ -1090,3 +1094,131 @@ static double to_decimal(const char *bytes, int32_t length) {
 }
 
 double jez_text_to_decimal(const Text *text) { return to_decimal(text->bytes, text->length); }
+
+// Views. The compiler's step 'Views' calls these for the bytes of a text from 'start' up to 'end', instead of the
+// functions above for a copy of them.
+
+static inline bool is_ascii(const Text *text) { return text->characters == text->length; }
+
+int32_t jez_view_size(const Text *text, int32_t start, int32_t end) {
+  return is_ascii(text) ? end - start : count_characters(text->bytes + start, (size_t)(end - start));
+}
+
+void jez_view_write(const Text *text, int32_t start, int32_t end) { put(text->bytes + start, (size_t)(end - start)); }
+
+int32_t jez_view_hash(const Text *text, int32_t start, int32_t end) {
+  return (int32_t)hash_bytes(text->bytes + start, (uint64_t)(end - start), hash_seed);
+}
+
+int64_t jez_view_long_hash(const Text *text, int32_t start, int32_t end) {
+  return (int64_t)hash_bytes(text->bytes + start, (uint64_t)(end - start), 0);
+}
+
+static inline bool same_bytes(const char *a, const char *b, int32_t length) {
+  if (length < 8 || length > 16) return memcmp(a, b, (size_t)length) == 0;
+  return ((read_8(a) ^ read_8(b)) | (read_8(a + length - 8) ^ read_8(b + length - 8))) == 0;
+}
+
+bool jez_view_equal(const Text *text, int32_t start, int32_t end, const Text *other) {
+  return end - start == other->length && same_bytes(text->bytes + start, other->bytes, other->length);
+}
+
+bool jez_view_equal_view(const Text *text, int32_t start, int32_t end, const Text *other, int32_t from, int32_t to) {
+  return end - start == to - from && same_bytes(text->bytes + start, other->bytes + from, to - from);
+}
+
+bool jez_view_starts(const Text *text, int32_t start, int32_t end, const Text *part) {
+  return end - start >= part->length && memcmp(text->bytes + start, part->bytes, (size_t)part->length) == 0;
+}
+
+bool jez_view_ends(const Text *text, int32_t start, int32_t end, const Text *part) {
+  return end - start >= part->length && memcmp(text->bytes + end - part->length, part->bytes, (size_t)part->length) == 0;
+}
+
+int32_t jez_view_find(const Text *text, int32_t start, int32_t end, const Text *part, int32_t from) {
+  int32_t found = find_between(text->bytes, start + from, end, part);
+  return found < 0 ? -1 : found - start;
+}
+
+int32_t jez_view_characters(const Text *text, int32_t start, int32_t end, int32_t before) {
+  (void)end;
+  return is_ascii(text) ? before : count_characters(text->bytes + start, (size_t)before);
+}
+
+// The position of a character of the view, up to its end.
+int32_t jez_view_position(const Text *text, int32_t start, int32_t end, int32_t index) {
+  if (index <= 0) return start;
+  if (is_ascii(text)) return index < end - start ? start + index : end;
+  int32_t position = start;
+  for (; position < end; position++)
+    if ((text->bytes[position] & 0xC0) != 0x80 && index-- == 0) break;
+  return position;
+}
+
+// The same, but never before 'least'.
+int32_t jez_view_position_after(const Text *text, int32_t start, int32_t end, int32_t index, int32_t least) {
+  int32_t position = jez_view_position(text, start, end, index);
+  return position < least ? least : position;
+}
+
+int32_t jez_view_character_at(const Text *text, int32_t start, int32_t end, int32_t index) {
+  return jez_character_from(text, jez_view_position(text, start, end, index));
+}
+
+int32_t jez_view_trim_start(const Text *text, int32_t start, int32_t end) {
+  while (start < end) {
+    if ((text->bytes[start] & 0xC0) != 0x80 && !jez_character_is_space(jez_character_from(text, start))) break;
+    start++;
+  }
+  return start;
+}
+
+int32_t jez_view_trim_end(const Text *text, int32_t start, int32_t end) {
+  while (start < end) {
+    int32_t last = end - 1;
+    while ((text->bytes[last] & 0xC0) == 0x80) last--;
+    if (!jez_character_is_space(jez_character_from(text, last))) break;
+    end = last;
+  }
+  return end;
+}
+
+bool jez_view_is_whole(const Text *text, int32_t start, int32_t end, int32_t bits) {
+  int64_t result;
+  return read_whole(text->bytes + start, end - start, bits, &result);
+}
+
+int64_t jez_view_to_whole(const Text *text, int32_t start, int32_t end) { return to_whole(text->bytes + start, end - start); }
+
+bool jez_view_is_decimal(const Text *text, int32_t start, int32_t end) { return is_decimal(text->bytes + start, end - start); }
+
+double jez_view_to_decimal(const Text *text, int32_t start, int32_t end) { return to_decimal(text->bytes + start, end - start); }
+
+// What 'split' finds. An empty separator is between all characters.
+int32_t jez_view_parts(const Text *text, int32_t start, int32_t end, const Text *separator) {
+  if (separator->length == 0) return jez_view_size(text, start, end);
+  int32_t count = 1;
+  if (separator->length == 1) {
+    // The processor compares many bytes at once.
+    for (int32_t i = start; i < end; i++) count += text->bytes[i] == separator->bytes[0];
+    return count;
+  }
+  for (int32_t found; (found = find_between(text->bytes, start, end, separator)) >= 0; start = found + separator->length) count++;
+  return count;
+}
+
+void jez_view_split(const Text *text, int32_t start, int32_t end, const Text *separator, Array *places) {
+  uint64_t *next = (uint64_t *)(places + 1);
+  if (separator->length == 0) {
+    while (start < end) {
+      int32_t after = start + 1;
+      while (after < end && (text->bytes[after] & 0xC0) == 0x80) after++;
+      *next++ = (uint64_t)after << 32 | (uint32_t)start;
+      start = after;
+    }
+    return;
+  }
+  for (int32_t found; (found = find_between(text->bytes, start, end, separator)) >= 0; start = found + separator->length)
+    *next++ = (uint64_t)found << 32 | (uint32_t)start;
+  *next = (uint64_t)end << 32 | (uint32_t)start;
+}

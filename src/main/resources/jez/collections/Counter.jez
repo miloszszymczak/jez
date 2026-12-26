@@ -22,7 +22,15 @@ record Counter[T](_table: _Table[T, Int] = _newTable[T, Int](0)) extends _Collec
     result
   }
 
-  fn mostCommon(count: Int): Vector[(T, Int)] = _sortedBy(pair => pair[1], reverse = true).take(count)
+  fn mostCommon(count: Int): Vector[(T, Int)] =
+    if (count > 0 && count <= size / 16) {
+      vl best = _largestOf(_table._values, count)
+      Vector(Array.tabulate(count) { i =>
+        vl index = 2147483647 - (_get(best, i) & 2147483647L).toInt
+        (_get(_table._keys, index), _get(_table._values, index))
+      })
+    }
+    else _sortedBy(pair => pair[1], reverse = true).take(count)
 
   fn add(value: T, times: Int = 1): Counter[T] = {
     vl table = _ownedTable(_table)
@@ -78,6 +86,37 @@ record Counter[T](_table: _Table[T, Int] = _newTable[T, Int](0)) extends _Collec
   }
 }
 
+// The largest of these counts, with the largest first. Each result has the count in its upper half. In the
+// lower one is the largest 'Int' minus the index, so that of equal counts the first one is the largest.
+private fn _largestOf(counts: Array[Int], count: Int): Array[Long] = {
+  fn packed(index: Int): Long = (_get(counts, index).toLong << 32) | (2147483647 - index).toLong
+  // A heap with the smallest one at the top, which is the first to go.
+  vl heap = Array.tabulate(count) { i => packed(i) }
+  for (i : (count / 2 - 1) to 0 by -1) _sink(heap, i, _get(heap, i))
+  for (i : count until counts.size) {
+    vl next = packed(i)
+    if (next > _get(heap, 0)) _sink(heap, 0, next)
+  }
+  _sortBy(heap, x => x, true, false)
+  heap
+}
+
+// Puts a number at this place of a heap or below it, and moves smaller ones up.
+private fn _sink(heap: Array[Long], start: Int, value: Long): Unit = {
+  mt at = start
+  mt child = 2 * at + 1
+  while (child < heap.size) {
+    if (child + 1 < heap.size && _get(heap, child + 1) < _get(heap, child)) child += 1
+    if (_get(heap, child) < value) {
+      _set(heap, at, _get(heap, child))
+      at = child
+      child = 2 * at + 1
+    }
+    else child = heap.size
+  }
+  _set(heap, at, value)
+}
+
 private fn _countIn[T](table: _Table[T, Int], value: T): Int = {
   vl index = table._find(value)
   if (index < 0) 0 else _get(table._values, index)
@@ -90,12 +129,14 @@ private fn _setCount[T](table: _Table[T, Int], value: T, count: Long): Unit =
     table._put(value, count.toInt)
   }
 
-private fn _addTo[T](table: _Table[T, Int], value: T, times: Int): Unit = {
-  vl index = table._find(value)
-  if (index < 0) {
-    if (times != 0) table._put(value, times)
+private fn _addTo[T](table: _Table[T, Int], @_lent value: T, times: Int): Unit = {
+  vl hash = _hash(value)
+  vl slot = table._slotOf(value, hash)
+  if (slot < 0) {
+    if (times != 0) table._appendNew(value, hash, times)
   }
   else {
+    vl index = _entryAt(table._groups, slot)
     vl count = _add(_get(table._values, index), times)
     if (count == 0) table._remove(value) else _set(table._values, index, count)
   }

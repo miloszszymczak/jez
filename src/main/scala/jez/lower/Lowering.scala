@@ -3,7 +3,7 @@ package jez.lower
 import scala.collection.mutable
 
 import jez.core
-import jez.core.{BinaryOp, CheckedOp, Effect, Pass}
+import jez.core.{BinaryOp, CheckedOp, Effect, Pass, Report}
 import jez.core.Expr as Core
 import jez.syntax.{SourceError, Sources, Span}
 import jez.typed.*
@@ -32,8 +32,8 @@ object Lowering:
     * program needs endlessly many copies of a generic definition, or if a
     * generic definition compares or prints functions.
     */
-  def lower(program: Program, mode: BuildMode, sources: Sources, without: Set[Pass] = Set.empty): Either[String, core.Program] =
-    attempt(program, mode, sources, without)(_.program(program.main, program.others))
+  def lower(program: Program, mode: BuildMode, sources: Sources, without: Set[Pass] = Set.empty, report: Option[Report] = None): Either[String, core.Program] =
+    attempt(program, mode, sources, without, report)(_.program(program.main, program.others))
 
   /** What the compiler decides about the steps of `Dataset`s and of chains, for tests. */
   private[jez] def decisions(program: Program, mode: BuildMode, sources: Sources): Either[String, List[Boolean]] =
@@ -42,8 +42,8 @@ object Lowering:
       lowering.decisions.toList.map(_._2)
     }
 
-  private def attempt[A](program: Program, mode: BuildMode, sources: Sources, without: Set[Pass] = Set.empty)(run: Lowering => A): Either[String, A] =
-    try Right(run(Lowering(mode, sources, Library.standard.stopsWith(program.imported), without)))
+  private def attempt[A](program: Program, mode: BuildMode, sources: Sources, without: Set[Pass] = Set.empty, report: Option[Report] = None)(run: Lowering => A): Either[String, A] =
+    try Right(run(Lowering(mode, sources, Library.standard.stopsWith(program.imported), without, report)))
     catch
       case unsupported: Unsupported => Left(s"${sources.main}: ${unsupported.getMessage}")
       case mistake: Mistake         => Left(sources.render(mistake.error))
@@ -167,6 +167,12 @@ object Lowering:
       case Count(kind, _)    => kind
       case Number(_)         => Chains.numbering
 
+    /** The name of the method. */
+    def method: String = this match
+      case Apply(kind, _) => kind
+      case Count(kind, _) => kind
+      case Number(_)      => Chains.numbering
+
     def function: Option[KnownFunction] = this match
       case Apply(_, work) => Some(work)
       case _              => None
@@ -211,7 +217,7 @@ object Lowering:
 /** Something that a function value uses from the code around it. */
 private final case class Use(name: String, tpe: Type, isInLibrary: Boolean)
 
-private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, without: Set[Pass]):
+private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, without: Set[Pass], report: Option[Report] = None):
   import Lowering.{Chain, Isolated, Isolation, KnownFunction, Mistake, Runtime, Source, Step, Unsupported, answerName, largestType, placeParam}
 
   private val library = Library.standard
@@ -249,6 +255,15 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
   /** Functions that say whether several threads can do something, once all types and functions are known. */
   private val answers = mutable.ListBuffer.empty[(String, Answers => Boolean)]
   private val decisions = mutable.LinkedHashMap.empty[String, Boolean]
+
+  /** What to tell about chains of steps, once the functions are known. */
+  private val chainNotes = mutable.ListBuffer.empty[Answers => Option[(core.Place, String)]]
+
+  /** Whether the code that is being lowered runs, for a chain whose steps may not share a loop with what follows. */
+  private var isUsed: Answers => Boolean = _ => true
+
+  /** Whether that is a chain without its last step, which the note about the whole one covers already. */
+  private var isPart = false
 
   /** What each `Channel` or `Topic` takes from one `Future` to another, and where. */
   private val sent = mutable.ListBuffer.empty[(String, Type, Span)]
@@ -310,6 +325,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     checkIsolation(found)
     val globals = ordered(written)
     for (name, answer) <- answers do decisions(name) = answer(found)
+    for report <- report; note <- chainNotes; (place, text) <- note(found) do report.add(place, text)
     val used = decided(written, entry :: all ++ globals.map(_.start) ++ taskRunner)
     core.Program(used, entry, dataTypes.layouts, dataTypes.arrays.toList, externals, globals, taskRunner)
 
@@ -384,6 +400,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
         isInLibrary = false
         knownFunctions = Map.empty
         knownChain = None
+        chainPlace = None
         make
       }
     name
@@ -396,6 +413,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
         isInLibrary = false
         knownFunctions = Map.empty
         knownChain = None
+        chainPlace = None
         make
       }
     name
@@ -404,7 +422,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     * library's functions have a copy for each one, so that `xs.map(f)` calls `f`
     * directly. What such a function uses from outside are further parameters.
     */
-  private def request(function: Signature, typeArgs: List[Type], known: Map[Variable, KnownFunction] = Map.empty, chain: Option[Chain] = None): String =
+  private def request(function: Signature, typeArgs: List[Type], known: Map[Variable, KnownFunction] = Map.empty, chain: Option[Chain] = None, usedAt: Option[core.Place] = None): String =
     function.body match
       case Expr.Native(_, effects) =>
         // C has a function for each type.
@@ -441,7 +459,8 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
           isInLibrary = function.isLibrary
           knownFunctions = inside
           knownChain = function.self.zip(through)
-          val params = through.fold(Nil)(_.params) ++ all.filter(p => through.isEmpty || !function.self.contains(p)).flatMap(p => inside.get(p).fold(List(core.Param(nameFor(p), coreType(p.tpe))))(_.fields)) ++ outside(function).map(p => core.Param(nameFor(p), coreType(p.tpe)))
+          chainPlace = usedAt
+          val params = through.fold(Nil)(_.params) ++ all.filter(p => through.isEmpty || !function.self.contains(p)).flatMap(p => inside.get(p).fold(List(core.Param(nameFor(p), coreType(p.tpe), p.isLent)))(_.fields)) ++ outside(function).map(p => core.Param(nameFor(p), coreType(p.tpe)))
           val place = if stops.canStop(function) then List(placeOfCall) else Nil
           core.Function(name, params ++ place, coreType(function.result), expr(body))
         }
@@ -758,7 +777,33 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     visit(code)
     Uses(used.toList, own.toSet, calls.toList)
 
-  private def expr(tree: Expr): Core = tree match
+  /** The loop of the program that is being lowered right now, but not while its values and its body are. */
+  private var loopPlace = Option.empty[core.Place]
+
+  /** Where the program uses the current function, for the steps of a chain in a method of the library. */
+  private var chainPlace = Option.empty[core.Place]
+
+  private def loop(condition: Core, body: Core): Core = Core.While(condition, body)(loopPlace)
+
+  private def placeAt(span: Span): Option[core.Place] = report.map { _ =>
+    val (file, line, column) = sources.position(span)
+    core.Place(file, line, column)
+  }
+
+  private def placeOfLoop(tree: Expr): Option[core.Place] = tree match
+    case _ if report.isEmpty       => None
+    case loop: Expr.ForEach        => if isInLibrary then chainPlace else loop.span.flatMap(placeAt)
+    case loop: Expr.While          => if isInLibrary then chainPlace else loop.span.flatMap(placeAt)
+    case collected: Expr.Collected => placeOfLoop(collected.body)
+    case _                         => None
+
+  private def expr(tree: Expr): Core =
+    val around = loopPlace
+    loopPlace = placeOfLoop(tree)
+    try lowered(tree)
+    finally loopPlace = around
+
+  private def lowered(tree: Expr): Core = tree match
     case Expr.WholeNumber(value, tpe)   => whole(value, tpe)
     case Expr.DecimalNumber(value, tpe) =>
       tpe.known match
@@ -887,7 +932,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     case Expr.If(condition, thenBranch, elseBranch) => Core.If(expr(condition), expr(thenBranch), expr(elseBranch))
     case pass: Expr.PassUp                          => passUp(pass)
     case Expr.Match(value, cases)                   => once(expr(value))(matching(_, cases))
-    case Expr.While(condition, body)                => Core.While(expr(condition), expr(body))
+    case Expr.While(condition, body)                => loop(expr(condition), expr(body))
     case Expr.Print(pieces, endsLine)               => print(pieces, endsLine)
     case Expr.Invalid                               => throw IllegalArgumentException("a program with errors can't be lowered")
 
@@ -1116,7 +1161,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     Core.LetMutable(
       name,
       Core.Int32Const(0),
-      Core.While(Core.Binary(BinaryOp.SignedLess, position, size), Core.Then(once(position)(body), next))
+      loop(Core.Binary(BinaryOp.SignedLess, position, size), Core.Then(once(position)(body), next))
     )
 
   /** Lets `read` use an element, after a check that it exists. The target is evaluated before the index. */
@@ -1148,9 +1193,22 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     case Core.Length(place)                                   => changesNothing(place)
     case _                                                    => false
 
+  /** Whether the array is that of a `Vector`, whose elements never change. */
+  private def isVector(array: Expr): Boolean = array match
+    case Expr.Field(vector, _, _, _) => actual(vector.tpe) match
+        case Type.Data(DataType.Vector, _) => true
+        case _                             => false
+    case _ => false
+
+  /** Whether an object can't get something else at this place. */
+  private def isStill(place: Core): Boolean = place match
+    case Core.Local(_)           => true
+    case Core.Field(place, _, _) => isStill(place)
+    case _                       => false
+
   private def readElement(element: Expr.Element): Core =
     withElement(element.target, element.index, element.span) { (data, index) =>
-      if element.target.tpe.known != Type.String then Core.Element(data, index)
+      if element.target.tpe.known != Type.String then Core.Element(data, index)(isVector(element.target) && isStill(data))
       else
         // If every character is one byte, its index is also its position.
         val isPlain = Core.Binary(BinaryOp.Equal, Core.Length(data), Core.ByteLength(data))
@@ -1263,7 +1321,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
           once(expr(start)) { start =>
             once(expr(end)) { end =>
               val next = Core.Assign(name, Core.Binary(BinaryOp.WrappingAdd, current, whole(1, tpe)))
-              Core.LetMutable(name, start, Core.While(and(Core.Binary(BinaryOp.SignedLess, current, end)), Core.Then(passing(current), next)))
+              Core.LetMutable(name, start, loop(and(Core.Binary(BinaryOp.SignedLess, current, end)), Core.Then(passing(current), next)))
             }
           }
         case range: Expr.MakeRange => rangeParts(range)(overRange(_, passing, and))
@@ -1280,10 +1338,10 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
       val name = nameTemporary()
       val position = Core.Local(name)
       val next = Core.Assign(name, Core.Binary(BinaryOp.WrappingAdd, position, Core.Int32Const(1)))
-      Core.LetMutable(name, Core.Int32Const(0), Core.While(and(Core.Binary(BinaryOp.SignedLess, position, size)), Core.Then(once(position)(body), next)))
+      Core.LetMutable(name, Core.Int32Const(0), loop(and(Core.Binary(BinaryOp.SignedLess, position, size)), Core.Then(once(position)(body), next)))
     /** Reads the array in a field of an object. */
     def inField(place: Core, index: Int)(use: Core => Core): Core = at(Core.Load(place, 0, index))(use)
-    def reading(place: Core, field: Int, index: Core): Core = inField(place, field)(Core.Element(_, index))
+    def reading(place: Core, field: Int, index: Core): Core = inField(place, field)(Core.Element(_, index)())
 
     tpe match
       case Type.String => once(values)(overText(_, body, and))
@@ -1295,13 +1353,27 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
           val isFilled = Core.If(goesUp, Core.Binary(BinaryOp.SignedLessOrEqual, start, last), Core.Binary(BinaryOp.SignedGreaterOrEqual, start, last))
           overRange(RangeParts(start, last, step, isFilled, number), body, and)
         }
-      case Type.Data(DataType.Array | DataType.Vector | DataType.Items, _) =>
-        once(values)(array => once(Core.Length(array))(size => upTo(size)(index => body(Core.Element(array, index)))))
+      case Type.Data(definition @ (DataType.Array | DataType.Vector | DataType.Items), _) =>
+        once(values)(array => once(Core.Length(array))(size => upTo(size)(index => body(Core.Element(array, index)(definition eq DataType.Vector)))))
       case Type.Data(DataType.MtVector, _) =>
         once(values)(vector => upTo(inField(vector, 0)(Core.Length(_)))(index => body(reading(vector, 0, index))))
-      case Type.Data(DataType.Set | DataType.MtSet, _) =>
+      // The table of these two never changes, so its arrays only have to be read once.
+      case Type.Data(DataType.Set, _) =>
+        once(values)(table => once(Core.Load(table, 0, 1))(keys => once(Core.Length(keys))(size => upTo(size)(index => body(Core.Element(keys, index)(true))))))
+      case Type.Data(DataType.Map, args) =>
+        val pair = layoutOf(Type.tuple(args))
+        once(values) { table =>
+          once(Core.Load(table, 0, 1)) { keys =>
+            once(Core.Load(table, 0, 2)) { all =>
+              once(Core.Length(keys)) { size =>
+                upTo(size)(index => once(Core.Element(keys, index)(true))(key => once(Core.Element(all, index)(true))(value => body(Core.Make(pair, 0, List(key, value))))))
+              }
+            }
+          }
+        }
+      case Type.Data(DataType.MtSet, _) =>
         once(values)(table => upTo(inField(table, 1)(Core.Length(_)))(index => body(reading(table, 1, index))))
-      case Type.Data(DataType.Map | DataType.MtMap, args) =>
+      case Type.Data(DataType.MtMap, args) =>
         val pair = layoutOf(Type.tuple(args))
         once(values) { table =>
           upTo(inField(table, 1)(Core.Length(_))) { index =>
@@ -1313,7 +1385,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
         val rest = Core.Local(name)
         val isCons = Core.Binary(BinaryOp.Equal, Core.CaseOf(rest), Core.Int32Const(0))
         once(values) { list =>
-          Core.LetMutable(name, list, Core.While(and(isCons), Core.Then(body(Core.Field(rest, 0, 0)), Core.Assign(name, Core.Field(rest, 0, 1)))))
+          Core.LetMutable(name, list, loop(and(isCons), Core.Then(body(Core.Field(rest, 0, 0)), Core.Assign(name, Core.Field(rest, 0, 1)))))
         }
       case Type.Data(DataType.Option, _) =>
         // Nothing holds on to a value while the loop waits for the next one.
@@ -1323,14 +1395,14 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
         val isSome = Core.Binary(BinaryOp.Equal, Core.CaseOf(current), Core.Int32Const(0))
         val value = nameTemporary()
         val round = Core.Let(value, Core.Field(current, 0, 0), Core.Then(Core.Assign(name, none), body(Core.Local(value))))
-        Core.LetMutable(name, none, Core.While(and(Core.Then(Core.Assign(name, values), isSome)), round))
+        Core.LetMutable(name, none, loop(and(Core.Then(Core.Assign(name, values), isSome)), round))
       case Type.Data(DataType.MtList, args) =>
         val name = nameTemporary()
         val next = Core.Local(name)
         val isNode = Core.Binary(BinaryOp.Equal, Core.CaseOf(next), Core.Int32Const(0))
         once(values) { list =>
           val round = once(Core.Field(next, 0, 0))(node => Core.Then(body(Core.Load(node, 0, 0)), Core.Assign(name, Core.Load(node, 0, 1))))
-          Core.LetMutable(name, Core.Load(list, 0, 0), Core.While(and(isNode), round))
+          Core.LetMutable(name, Core.Load(list, 0, 0), loop(and(isNode), round))
         }
       case Type.Data(DataType.Lazy, args) =>
         val current = nameTemporary()
@@ -1340,11 +1412,11 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
           val value = nameTemporary()
           val round = Core.Let(value, Core.Field(Core.Local(current), 0, 0), Core.Then(Core.Assign(current, none), body(Core.Local(value))))
           // The steps must not run for another element if the loop has all that it needs.
-          Core.LetMutable(current, none, Core.While(both(and(Core.BoolConst(true)), found), round))
+          Core.LetMutable(current, none, loop(both(and(Core.BoolConst(true)), found), round))
         }
       case data @ Type.Data(definition, _) if definition.isCollection =>
         // The loop holds the array, so the collection can change meanwhile.
-        once(callMethod(data, "_toArray", values))(array => once(Core.Length(array))(size => upTo(size)(index => body(Core.Element(array, index)))))
+        once(callMethod(data, "_toArray", values))(array => once(Core.Length(array))(size => upTo(size)(index => body(Core.Element(array, index)()))))
       case other => throw IllegalArgumentException(s"$other has no elements")
 
   // Columns
@@ -1383,7 +1455,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     case Columns.Several(_, parts) => parts.flatMap(columnTypes)
 
   private def readColumns(columns: Columns, place: RowPlace): Core = columns match
-    case Columns.One(index, _)       => Core.Element(Core.Field(place.columns, 0, index), place.index)
+    case Columns.One(index, _)       => Core.Element(Core.Field(place.columns, 0, index), place.index)()
     case Columns.Several(tpe, parts) => makeRecord(tpe, parts.map(readColumns(_, place)), Span(0, 0))
 
   /** A row that is read by column, or a field in one. */
@@ -1438,7 +1510,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
           once(Core.Length(array)) { size =>
             building(element, size) { set =>
               names -= variable
-              counting(size)(index => Core.Let(nameFor(variable), Core.Element(array, index), set(index, expr(value))))
+              counting(size)(index => Core.Let(nameFor(variable), Core.Element(array, index)(), set(index, expr(value))))
             }
           }
         }
@@ -1496,7 +1568,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
               val types = call.typeArgs.map(actual)
               val known = call.args.flatMap(arg => functionInChain(arg.value).map(arg.parameter -> _))
               val others = call.args.filter(arg => !known.exists(_._1.eq(arg.parameter)))
-              val name = request(call.function, types, known.map((parameter, found) => parameter.variable -> found).toMap, Some(chain))
+              val name = request(call.function, types, known.map((parameter, found) => parameter.variable -> found).toMap, Some(chain), chainPlace)
               Some(callOnChain(name, call.function, types, chain.params.map(p => Core.Local(p.name)), known, others, call.span))
           case receiver: Expr.Call =>
             for
@@ -1589,20 +1661,38 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     val source = start match
       case Expr.MakeRange(from, _, false, None) if from.tpe.known == Type.Int => Source.Numbers(core.Param("start", core.Type.Int32), core.Param("end", core.Type.Int32))
       case _                                                                  => Source.Items(startType, core.Param("source", coreType(startType)), keyOf(startType))
-    val name = request(method, types, known.map((parameter, found) => parameter.variable -> found).toMap, Some(Chain(source, steps)))
+    val name = request(method, types, known.map((parameter, found) => parameter.variable -> found).toMap, Some(Chain(source, steps)), if isInLibrary then chainPlace else placeAt(call.span))
     val areSimple = others.forall(arg => isSimple(arg.value))
     val functions = known.map(_._2) ++ steps.flatMap(_.function)
     val inputTypes = startType :: others.map(arg => actual(arg.value.tpe)) ++ functions.flatMap(_.tpe.params)
     val inputs = inputTypes.map(Use("", _, isInLibrary = false)) ++ functions.flatMap(_.uses)
     val isWhole = passing == Chains.Passing.Whole && !steps.exists(_.endsEarly)
-    def isPossible = later { answers =>
-      // Nobody can see the order of functions that only calculate, as long as all of them run and at most
-      // one of them can stop the program or go on forever. With two, one loop could meet the other one first.
-      def keepsFailure =
-        val ofSteps = steps.flatMap(_.function).count(work => !answers.effects.alwaysEnds(work.name))
-        ofSteps == 0 || isWhole && ofSteps == 1 && !answers.canFail(name, known.map(_._2), steps.flatMap(_.function))
-      areSimple && keepsFailure && answers.onlyCalculates(name, inputs) || canWait(startType, steps, answers)
-    }
+    // Nobody can see the order of functions that only calculate, as long as all of them run and at most
+    // one of them can stop the program or go on forever. With two, one loop could meet the other one first.
+    def keepsFailure(answers: Answers) =
+      val ofSteps = steps.flatMap(_.function).count(work => !answers.effects.alwaysEnds(work.name))
+      ofSteps == 0 || isWhole && ofSteps == 1 && !answers.canFail(name, known.map(_._2), steps.flatMap(_.function))
+    def isAllowed(answers: Answers) =
+      areSimple && keepsFailure(answers) && answers.onlyCalculates(name, inputs) || canWait(startType, steps, answers)
+    def isPossible = later(isAllowed)
+    if !isLazy(data) && !isInLibrary then
+      for place <- placeAt(call.span) do
+        val all = (steps.map(_.method) :+ (if method.name == "_joinedBy" then "join" else method.name)).map(name => s"'$name'")
+        val isReached = isUsed
+        val isInner = isPart
+        val named = s"${all.init.mkString(", ")} and ${all.last}"
+        chainNotes += { answers =>
+          val note =
+            if without(Pass.Fusion) then s"$named run one after the other, because JEZ_WITHOUT says so"
+            else if isAllowed(answers) then s"$named share one loop"
+            else
+              val reason =
+                if !areSimple then s"an argument of ${all.last} has to be calculated between them"
+                else if !keepsFailure(answers) then "more than one of them can stop the program or go on forever, and the first one has to do so first"
+                else "their functions use data that can change, or do more than calculate"
+              s"$named run one after the other and make a collection for each step, because $reason. 'lazy' in front of them asks for one loop"
+          Option.when(isReached(answers) && (!isInner || isAllowed(answers)))(place -> note)
+        }
 
     val from = start match
       case Expr.MakeRange(from, end, _, _) if source.isInstanceOf[Source.Numbers] => List(expr(from), expr(end))
@@ -1615,7 +1705,16 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     // Lazy steps are meant to run like that.
     if isLazy(data) then together
     else if without(Pass.Fusion) then directCall(call)
-    else Core.If(isPossible, together, directCall(call))
+    else
+      val (around, wasPart) = (isUsed, isPart)
+      isPart = true
+      isUsed = answers => around(answers) && !isAllowed(answers)
+      val apart =
+        try directCall(call)
+        finally
+          isUsed = around
+          isPart = wasPart
+      Core.If(isPossible, together, apart)
 
   private def alwaysEnd(steps: List[Step], answers: Answers): Boolean =
     steps.flatMap(_.function).forall(work => answers.effects.alwaysEnds(work.name))
@@ -1690,7 +1789,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
         val current = Core.Local(name)
         val next = Core.Assign(name, Core.Binary(BinaryOp.WrappingAdd, current, Core.Int32Const(1)))
         val isInside = Core.Binary(BinaryOp.SignedLess, current, Core.Local(end.name))
-        Core.LetMutable(name, Core.Local(start.name), Core.While(and(isInside), Core.Then(once(current)(round), next)))
+        Core.LetMutable(name, Core.Local(start.name), loop(and(isInside), Core.Then(once(current)(round), next)))
   }
 
   /** Adds to the condition of a loop that it ends as soon as nothing gets through the `steps` behind it any more. */
@@ -1755,7 +1854,11 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
       once(Core.If(Core.Binary(BinaryOp.SignedLess, first, last), Core.Binary(BinaryOp.WrappingSub, last, first), Core.Int32Const(0)))(roomFor)
 
   private def elementAt(source: Source, index: Core): Core = source match
-    case Source.Items(_, place, _) => Core.Element(Core.Local(place.name), index)
+    case Source.Items(tpe, place, _) =>
+      val isSteady = actual(tpe) match
+        case Type.Data(DataType.Vector, _) => true
+        case _                             => false
+      Core.Element(Core.Local(place.name), index)(isSteady)
     case Source.Numbers(start, _)  => Core.Binary(BinaryOp.WrappingAdd, Core.Local(start.name), index)
 
   private def isArray(tpe: Type): Boolean = actual(tpe) match
@@ -1794,7 +1897,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     def changing(use: (Core, Core, Core) => Core): Core =
       once(expr(arg(0)))(array => once(expr(arg(1)))(index => once(expr(arg(2)))(use(array, index, _))))
     builtin.operation match
-      case Operation.Get    => onElement(Core.Element(_, _))
+      case Operation.Get    => onElement(Core.Element(_, _)())
       case Operation.Take   => onElement(Core.Take(_, _))
       case Operation.Set    => changing(Core.SetElement(_, _, _))
       case Operation.Put    => changing(Core.Put(_, _, _))
@@ -1837,6 +1940,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
       // The order of a sum can also matter for a `Decimal`, if it has too many digits.
       case Operation.IsDecimal(tpe) => Core.BoolConst(actual(tpe).isDecimal || actual(tpe).isExact)
       case Operation.IsFloat(tpe)   => Core.BoolConst(actual(tpe) == Type.Float)
+      case Operation.Wraps          => Core.BoolConst(mode == BuildMode.Release)
       case Operation.TooBig(tpe) =>
         if mode == BuildMode.Release then Core.UnitConst
         else Core.Call(Runtime.stop, List(Core.Local(placeParam), Core.TextConst(tooBig(actual(tpe)))))
@@ -1904,7 +2008,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
                 if actual(tpe) != Type.String then from
                 else
                   once(Core.NewArray(core.Type.Text, size, isFull = false)) { array =>
-                    val copy = counting(size)(i => Core.Put(array, i, once(Core.Element(from, i))(text => Core.Call(Runtime.copy, List(text)))))
+                    val copy = counting(size)(i => Core.Put(array, i, once(Core.Element(from, i)())(text => Core.Call(Runtime.copy, List(text)))))
                     Core.Then(copy, Core.Then(Core.Resize(array, size), array))
                   }
               })
@@ -1920,7 +2024,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
           case Nil => Core.Make(layoutOf(dataOf(builtin.tpe)), 0, made.reverse)
           case (tpe, from, rows) :: others =>
             once(Core.NewArray(coreType(tpe), size, isFull = false)) { array =>
-              val copy = counting(size)(i => Core.Put(array, i, Core.Element(from, Core.Element(rows, i))))
+              val copy = counting(size)(i => Core.Put(array, i, Core.Element(from, Core.Element(rows, i)())()))
               Core.Then(copy, Core.Then(Core.Resize(array, size), fill(others, size, array :: made)))
             }
         def side(index: Int, from: Core, rows: Core) =
@@ -1944,9 +2048,9 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
             def plus(left: Core, right: Core) = Core.Binary(BinaryOp.WrappingAdd, left, right)
             inOrder(List.tabulate(count) { column =>
               counting(size) { i =>
-                val row = rows.fold(plus(start, i))(Core.Element(_, plus(start, i)))
+                val row = rows.fold(plus(start, i))(Core.Element(_, plus(start, i))())
                 val source = Core.Field(from, 0, column)
-                Core.Put(Core.Field(to, 0, column), plus(target, i), if builtin.operation == Operation.MoveRows then Core.Take(source, row) else Core.Element(source, row))
+                Core.Put(Core.Field(to, 0, column), plus(target, i), if builtin.operation == Operation.MoveRows then Core.Take(source, row) else Core.Element(source, row)())
               }
             })
         all(builtin.args, Nil)
@@ -1987,7 +2091,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     val round = and(Core.BoolConst(true)) match
       case Core.BoolConst(true) => Core.Then(body(current), Core.If(isLast, Core.BoolConst(false), next))
       case goesOn => Core.If(goesOn, Core.Then(body(current), Core.If(isLast, Core.BoolConst(false), next)), Core.BoolConst(false))
-    Core.If(isFilled, Core.LetMutable(name, start, Core.While(round, Core.UnitConst)), Core.UnitConst)
+    Core.If(isFilled, Core.LetMutable(name, start, loop(round, Core.UnitConst)), Core.UnitConst)
 
   private def overText(text: Core, body: Core => Core, and: Core => Core): Core =
     val name = nameTemporary()
@@ -2003,7 +2107,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
           Core.Then(body(character), forward(length))
         }
       }
-      Core.LetMutable(name, Core.Int32Const(0), Core.While(and(Core.Binary(BinaryOp.SignedLess, position, size)), round))
+      Core.LetMutable(name, Core.Int32Const(0), loop(and(Core.Binary(BinaryOp.SignedLess, position, size)), round))
     }
 
   // Classes
@@ -2390,7 +2494,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
         val count = Core.Int32Const(elements.length)
         val hasSize = if rest.isDefined then Core.Binary(BinaryOp.SignedLessOrEqual, count, size) else Core.Binary(BinaryOp.Equal, size, count)
         elements.zipWithIndex.foldLeft(hasSize) { case (test, (element, index)) =>
-          if hasTests(element) then both(test, once(Core.Element(items, Core.Int32Const(index)))(fits(element, _))) else test
+          if hasTests(element) then both(test, once(Core.Element(items, Core.Int32Const(index))())(fits(element, _))) else test
         }
       }
 
@@ -2420,7 +2524,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
       parts.foldRight(inside()) { case ((name, value, _), next) => Core.Let(name, value, next) }
     case Pattern.Items(elements, rest, tpe) =>
       withItems(tpe, place) { items =>
-        val named = elements.zipWithIndex.collect { case (element, index) if hasNames(element) => element -> Core.Element(items, Core.Int32Const(index)) }
+        val named = elements.zipWithIndex.collect { case (element, index) if hasNames(element) => element -> Core.Element(items, Core.Int32Const(index))() }
         val others = rest.filter(hasNames).map { pattern =>
           pattern -> callLibrary("_part", dataOf(tpe).args, items, Core.Int32Const(elements.length), Core.Length(items))
         }
@@ -2656,12 +2760,12 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
     requestOnce(name) {
       val (left, right) = (Core.Local("left"), Core.Local("right"))
       val index = Core.Local("index")
-      def here(array: Core)(use: Core => Core): Core = once(Core.Element(array, index))(use)
+      def here(array: Core)(use: Core => Core): Core = once(Core.Element(array, index)())(use)
       val isInside = Core.Binary(BinaryOp.SignedLess, index, Core.Length(left))
       val sameHere = here(left)(first => here(right)(second => sameValue(element, first, second)))
       val next = Core.Assign("index", Core.Binary(BinaryOp.WrappingAdd, index, Core.Int32Const(1)))
       // The loop ends at the first difference.
-      val search = Core.Then(Core.While(both(isInside, sameHere), next), not(isInside))
+      val search = Core.Then(loop(both(isInside, sameHere), next), not(isInside))
       val body = both(
         Core.Binary(BinaryOp.Equal, Core.Length(left), Core.Length(right)),
         Core.LetMutable("index", Core.Int32Const(0), search)
@@ -2676,7 +2780,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
       val array = Core.Local("value")
       val elements = counting(Core.Length(array)) { index =>
         val separator = Core.If(Core.Binary(BinaryOp.Equal, index, Core.Int32Const(0)), Core.UnitConst, Core.WriteText(", "))
-        Core.Then(separator, once(Core.Element(array, index))(write(element, _)))
+        Core.Then(separator, once(Core.Element(array, index)())(write(element, _)))
       }
       val body = inOrder(List(Core.WriteText("Array("), elements, Core.WriteText(")")))
       core.Function(name, List(core.Param("value", coreType(tpe))), core.Type.Unit, body)

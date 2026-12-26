@@ -59,7 +59,10 @@ final case class Function(
     body: Expr
 )
 
-final case class Param(name: String, tpe: Type)
+/** If it `isLent`, the function has to borrow the argument, also if it keeps it on some of its ways. It then makes
+  * a reference of its own there. That pays off if it seldom does. Otherwise, `Counting` decides.
+  */
+final case class Param(name: String, tpe: Type, isLent: Boolean = false)
 
 /** A function in `runtime.c`. It borrows its arguments, except those whose
   * indexes are in `takes`, and its result belongs to the caller. If it
@@ -145,8 +148,8 @@ enum Expr:
   /** Evaluates only the branch that `condition` selects. */
   case If(condition: Expr, thenBranch: Expr, elseBranch: Expr)
 
-  /** Evaluates `body` for as long as `condition` is true. The result is `Unit`. */
-  case While(condition: Expr, body: Expr)
+  /** Evaluates `body` for as long as `condition` is true. The result is `Unit`. `place` is where the source has this loop, for a `Report`. */
+  case While(condition: Expr, body: Expr)(val place: Option[Place] = None)
 
   /** Evaluates `left` before `right`. */
   case Binary(op: BinaryOp, left: Expr, right: Expr)
@@ -200,8 +203,11 @@ enum Expr:
     */
   case Append(name: String, value: Expr)
 
-  /** Reads an element of the array at `place`. The index must be in range. Like `Load`, this is not a place. */
-  case Element(place: Expr, index: Expr)
+  /** Reads an element of the array at `place`. The index must be in range. Like `Load`, this is not a place.
+    * If it `isSteady`, nothing can change the array for as long as something refers to what `place` starts from.
+    * `Counting` can then borrow the element.
+    */
+  case Element(place: Expr, index: Expr)(val isSteady: Boolean = false)
 
   /** Evaluates `index` and `value`, and changes an element of the array at `place`. */
   case SetElement(place: Expr, index: Expr, value: Expr)
@@ -331,7 +337,7 @@ enum Expr:
     case Assign(name, value)                  => Assign(name, change(value))
     case Then(first, second)                  => Then(change(first), change(second))
     case If(condition, yes, no)               => If(change(condition), change(yes), change(no))
-    case While(condition, body)               => While(change(condition), change(body))
+    case loop @ While(condition, body)        => While(change(condition), change(body))(loop.place)
     case Binary(op, left, right)              => Binary(op, change(left), change(right))
     case Checked(op, left, right, message)    => Checked(op, change(left), change(right), message)
     case Convert(value, to, isUnsigned)       => Convert(change(value), to, isUnsigned)
@@ -342,7 +348,7 @@ enum Expr:
     case Store(place, caseIndex, index, value) => Store(change(place), caseIndex, index, change(value))
     case NewArray(element, capacity, isFull)  => NewArray(element, change(capacity), isFull)
     case Append(name, value)                  => Append(name, change(value))
-    case Element(place, index)                => Element(change(place), change(index))
+    case element @ Element(place, index)      => Element(change(place), change(index))(element.isSteady)
     case SetElement(place, index, value)      => SetElement(change(place), change(index), change(value))
     case AppendTo(place, caseIndex, index, value) => AppendTo(change(place), caseIndex, index, change(value))
     case Take(place, index)                   => Take(change(place), change(index))
