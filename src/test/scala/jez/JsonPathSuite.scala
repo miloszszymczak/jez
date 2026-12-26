@@ -221,7 +221,7 @@ class JsonPathSuite extends ProgramChecks:
         |  vl watch = Stopwatch()
         |  for (i : 0 until 1000) json.a[i] = -i
         |  for (i : 0 until 1000) json = json.update(_.a[i], (n: Int) => n + 1)
-        |  watch.elapsed.toNanos
+        |  watch.elapsed.toNanoseconds
         |}
         |fn main(): Unit = {
         |  vl small = time(1000)

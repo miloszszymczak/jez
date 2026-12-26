@@ -130,7 +130,7 @@ record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
   // The vertices that can be reached, following each edge as far as possible first.
   fn depthFirst(start: V): Vector[V] = {
     vl seen = Array.fill(size, false)
-    vl result = MtVector(_room[Int](0))
+    vl result = MtVector[Int]()
     vl path = MtVector(_room[Int](1))
     // Which neighbor of each vertex comes next.
     vl nextOnes = Array.fill(size, 0)
@@ -262,6 +262,7 @@ record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
     // The vertex before each one, itself for the start, and -1 for one that wasn't reached.
     vl before = Array.fill(size, -1)
     vl isDone = Array.fill(size, false)
+    mt overflow = false
     vl queue = MtKeyedQueue[Int, C]()
     queue[start] = _zero[C]()
     _set(before, start, start)
@@ -271,14 +272,19 @@ record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
       if (vertex != end) for (neighbor : _get(_data._next, vertex)) if (!_get(isDone, neighbor)) {
         vl more = cost(_data._vertex(vertex), _data._vertex(neighbor))
         if (_less(more, _zero[C]())) _stop("the cost from '${_data._vertex(vertex)}' to '${_data._vertex(neighbor)}' is $more, but it must be at least 0")
-        vl total = _add(soFar, more)
-        if (_get(before, neighbor) < 0 || _less(total, _get(costs, neighbor))) {
+        // Nonnegative costs cannot decrease a distance. Skip an overflowing
+        // alternative even when a cheaper path has not been discovered yet.
+        vl total = _wrappingAdd(soFar, more)
+        if (_isDecimal[C]() && !_finiteCost(more)) _stop("an edge needs a finite cost")
+        if (_less(total, soFar) || _isDecimal[C]() && !_finiteCost(total)) overflow = true
+        else if (_get(before, neighbor) < 0 || _less(total, _get(costs, neighbor))) {
           _set(before, neighbor, vertex)
           _set(costs, neighbor, total)
           queue[neighbor] = total
         }
       }
     }
+    if (_get(before, end) < 0 && overflow && shortestPath(from, to).nonEmpty) _stop("the cheapest path costs more than the cost type can hold")
     if (_get(before, end) < 0) None else Some(Path(_verticesAt(_pathTo(before, end)), _get(costs, end)))
   }
 
@@ -491,4 +497,9 @@ private fn _strongGroups[V](data: _GraphData[V]): Array[Int] = {
     }
   }
   groups
+}
+
+private fn _finiteCost[C: _Number](cost: C): Bool = {
+  vl value = _convert[Double](cost)
+  value - value == 0.0
 }

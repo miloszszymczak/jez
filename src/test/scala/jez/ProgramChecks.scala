@@ -4,6 +4,7 @@ import java.nio.file.Files
 
 import scala.concurrent.duration.*
 
+import jez.core.Pass
 import jez.lower.BuildMode
 
 /** Compiles jez programs to native executables and compares what they print. */
@@ -17,10 +18,10 @@ trait ProgramChecks extends munit.FunSuite:
   /** Development builds also check that the program frees all its data, and
     * report on the standard error if it doesn't.
     */
-  private def compiler(mode: BuildMode, options: List[String]): Compiler =
-    Compiler(checkMemory = mode == BuildMode.Development, options = options)
+  private def compiler(mode: BuildMode, options: List[String], without: Set[Pass]): Compiler =
+    Compiler(checkMemory = mode == BuildMode.Development, options = options, without = without, verifies = true)
 
-  protected def run(source: String, mode: BuildMode, packages: Packages = Packages.none, options: List[String] = Nil, environment: Map[String, String] = Map.empty, arguments: List[String] = Nil, input: Array[Byte] = Array.empty)(
+  protected def run(source: String, mode: BuildMode, packages: Packages = Packages.none, options: List[String] = Nil, environment: Map[String, String] = Map.empty, arguments: List[String] = Nil, input: Array[Byte] = Array.empty, without: Set[Pass] = Pass.leftOut)(
       using munit.Location
   ): Outcome =
     val folder = Files.createTempDirectory("jez-test")
@@ -29,7 +30,7 @@ trait ProgramChecks extends munit.FunSuite:
     val errors = folder.resolve("errors")
     val inputFile = Files.write(folder.resolve("input"), input)
     try
-      compiler(mode, options).compile("test.jez", source, mode, executable, packages).left.foreach(problems => fail("\n" + problems))
+      compiler(mode, options, without).compile("test.jez", source, mode, executable, packages).left.foreach(problems => fail("\n" + problems))
       val builder = ProcessBuilder((executable.toString :: arguments)*).directory(folder.toFile).redirectInput(inputFile.toFile).redirectOutput(output.toFile).redirectError(errors.toFile)
       environment.foreach(builder.environment.put(_, _))
       val status = builder.start().waitFor()

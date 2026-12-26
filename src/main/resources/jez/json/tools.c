@@ -472,6 +472,27 @@ int32_t jez_json_compare(const Text *a, const Text *b) {
   return 0;
 }
 
+// Whether a text is one number as RFC 8259 writes it.
+bool jez_json_is_number(const Text *text) {
+  const char *b = text->bytes, *end = b + text->length;
+  if (b < end && *b == '-') b++;
+  if (b == end || *b < '0' || *b > '9') return false;
+  if (*b == '0') b++;
+  else while (b < end && *b >= '0' && *b <= '9') b++;
+  if (b < end && *b == '.') {
+    const char *start = ++b;
+    while (b < end && *b >= '0' && *b <= '9') b++;
+    if (b == start) return false;
+  }
+  if (b < end && (*b == 'e' || *b == 'E')) {
+    if (++b < end && (*b == '+' || *b == '-')) b++;
+    const char *start = b;
+    while (b < end && *b >= '0' && *b <= '9') b++;
+    if (b == start) return false;
+  }
+  return b == end;
+}
+
 bool jez_json_is_whole(const Text *number) {
   Digits d = digits_of(number);
   return d.count == 0 || d.exponent >= d.count;

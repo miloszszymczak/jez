@@ -306,5 +306,3 @@ number 2, number 3
 - Only one extension can give a trait to a type. Two for `List[T]` and `List[Int]` are an error.
 - A file that uses such a method of a library's type has to know the trait, for example with `import text.Show`.
 - A type of the library can't get a trait of the library.
-
-Adding a trait to a type of the library, such as `String`, doesn't work yet. Neither does adding one only for some types, as in `extension [T: Ordered](b: Box[T]) extends Ordered[Box[T]]`.

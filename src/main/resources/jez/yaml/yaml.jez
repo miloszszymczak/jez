@@ -2,41 +2,61 @@
 // 'jez.json', and what is wrong there gets the line and the column in the YAML.
 
 import jez.json.{
-  Json, JsonError, JsonPath, _Step, _Work, _Written, _Readable, _appended, _change, _copyOfSteps, _fromJson, _json_allow_special,
-  _json_done, _json_finish, _json_keep_input, _json_open, _json_path, _json_place, _json_reason, _json_size, _json_start_special,
-  _jsonOf, _ownTextFrom, _readAny, _shownPath, _trails, _keyOf, _itemOf, _only
+  Json, JsonError, JsonPath, _Extra, _Reading, _Step, _Work, _Written, _Readable, _allMistakes, _appended, _change, _copyOfSteps, _fromJson,
+  _json_done, _json_path, _json_place, _json_reason, _json_start_special, _jsonOf, _ownTextFrom, _readAll, _shownPath, _trails, _keyOf, _itemOf
 }
+import jez.io.File
 
 record YamlLimits(depth: Int = 128, bytes: Int = 2147483647, aliasBytes: Int = 10000000)
 
-enum Yaml {
-  // Only the functions below are of use.
-  case _None
+object Yaml {
+  // The one document of a text. An empty text is 'null'.
+  fn parse(text: String, strict: Bool = false, lastWins: Bool = false, limits: YamlLimits = YamlLimits()): Result[Json, JsonError] =
+    Yaml.read[Json](text, strict, lastWins, limits)
 
-  object {
-    // The one document of a text. An empty text is 'null'.
-    fn parse(text: String, strict: Bool = false, lastWins: Bool = false, limits: YamlLimits = YamlLimits()): Result[Json, JsonError] =
-      _single[Json](text, strict, limits, open => _parsed(open, 0, lastWins))
+  // Reads a value of any type that has a form in JSON. An unknown field or tag is a mistake if 'strict' is true.
+  fn read[T: _Readable](
+    text: String,
+    strict: Bool = false,
+    lastWins: Bool = false,
+    limits: YamlLimits = YamlLimits()
+  ): Result[T, JsonError] = _single[T](text, strict, limits, open => _readFrom[T](open, 0, strict, lastWins))
 
-    // Reads a value of any type that has a form in JSON. An unknown field or tag is a mistake if 'strict' is true.
-    fn read[T: _Readable](
-      text: String,
-      strict: Bool = false,
-      lastWins: Bool = false,
-      limits: YamlLimits = YamlLimits()
-    ): Result[T, JsonError] = _single[T](text, strict, limits, open => _readFrom[T](open, 0, strict, lastWins))
-
-    // All documents of a text, which '---' separates.
-    fn parseAll(text: String, strict: Bool = false, lastWins: Bool = false, limits: YamlLimits = YamlLimits()): Result[Vector[Json], JsonError] =
-      _several[Json](text, strict, limits, (open, i) => _parsed(open, i, lastWins))
-
-    fn readAll[T: _Readable](
-      text: String,
-      strict: Bool = false,
-      lastWins: Bool = false,
-      limits: YamlLimits = YamlLimits()
-    ): Result[Vector[T], JsonError] = _several[T](text, strict, limits, (open, i) => _readFrom[T](open, i, strict, lastWins))
+  // The same for a file.
+  fn load[T: _Readable](
+    path: String,
+    strict: Bool = false,
+    lastWins: Bool = false,
+    limits: YamlLimits = YamlLimits()
+  ): Result[T, JsonError] = File(path).read() match {
+    case Ok(text)   => Yaml.read[T](text, strict, lastWins, limits)
+    case Err(error) => Err(JsonError(error.message, "", 0, 0))
   }
+
+  // Reads a value like 'read', but gives all mistakes and not only the first one, up to 100.
+  fn validate[T: _Readable](
+    text: String,
+    strict: Bool = false,
+    lastWins: Bool = false,
+    limits: YamlLimits = YamlLimits()
+  ): Result[T, Vector[JsonError]] = {
+    vl all = MtVector[JsonError]()
+    _single[T](text, strict, limits, open => _readFrom[T](open, 0, strict, lastWins).mapErr(first => {
+      for (one : _allMistakes[T](open.json(0), open.how(strict, lastWins), first, reader => open.error(reader, 0))) all.add(one)
+      first
+    })).mapErr(first => if (all.isEmpty) Vector(_only(first)) else all.toVector)
+  }
+
+  // All documents of a text, which '---' separates.
+  fn parseAll(text: String, strict: Bool = false, lastWins: Bool = false, limits: YamlLimits = YamlLimits()): Result[Vector[Json], JsonError] =
+    Yaml.readAll[Json](text, strict, lastWins, limits)
+
+  fn readAll[T: _Readable](
+    text: String,
+    strict: Bool = false,
+    lastWins: Bool = false,
+    limits: YamlLimits = YamlLimits()
+  ): Result[Vector[T], JsonError] = _several[T](text, strict, limits, (open, i) => _readFrom[T](open, i, strict, lastWins))
 }
 
 extension [T: _Written](value: T) {
@@ -54,7 +74,6 @@ extension [T: _Written](value: T) {
 // how many documents there are.
 class _Open(text: String, limits: YamlLimits, strict: Bool) {
   vl numbers: Array[Long] = Array.fill(4, 0L)
-  vl depth: Int = limits.depth
   vl problem: JsonError+ = {
     vl bytes = _text_bytes(text)
     if (bytes > limits.bytes) Some(JsonError("the text has $bytes bytes, and ${limits.bytes} are allowed", "", 1, 1))
@@ -65,14 +84,19 @@ class _Open(text: String, limits: YamlLimits, strict: Bool) {
   }
 
   fn count: Int = numbers[3].toInt
-  fn json(document: Int): String = _yaml_json(numbers, document)
+  // An empty text has no document.
+  fn json(document: Int): String = if (count == 0) "null" else _yaml_json(numbers, document)
+  fn how(strict: Bool, lastWins: Bool): _Reading = _Reading(limits.depth, strict, lastWins, _Extra.Special)
   fn close(): Unit = _yaml_close(numbers)
 
   fn error(reader: Array[Byte], document: Int): JsonError = {
     vl reason = _json_reason(reader)
     vl path = _json_path(reader)
-    _yaml_place(text, numbers, document, _json_place(reader))
-    JsonError(reason, path, numbers[1].toInt, numbers[2].toInt)
+    if (count == 0) JsonError(reason, path, 1, 1)
+    else {
+      _yaml_place(text, numbers, document, _json_place(reader))
+      JsonError(reason, path, numbers[1].toInt, numbers[2].toInt)
+    }
   }
 }
 
@@ -113,34 +137,8 @@ fn _several[T](text: String, strict: Bool, limits: YamlLimits, read: (_Open, Int
   result
 }
 
-fn _parsed(open: _Open, document: Int, lastWins: Bool): Result[Json, JsonError] =
-  if (open.count == 0) Ok(Json.Null)
-  else {
-    vl json = open.json(document)
-    vl reader = _fullBytes(_json_size())
-    _json_open(reader, json, open.depth, false, lastWins)
-    _json_allow_special(reader)
-    vl value = _readAny(reader, Array.fill(256, ""))
-    vl result = if (_json_finish(reader)) Ok(value) else Err(open.error(reader, document))
-    _json_keep_input(json)
-    result
-  }
-
-fn _readFrom[T](open: _Open, document: Int, strict: Bool, lastWins: Bool): Result[T, JsonError] = {
-  vl isEmpty = open.count == 0
-  vl json = if (isEmpty) "null" else open.json(document)
-  vl reader = _fullBytes(_json_size())
-  _json_open(reader, json, open.depth, strict, lastWins)
-  _json_allow_special(reader)
-  vl value = _readJson[T](reader)
-  vl isRight = _json_finish(reader)
-  vl result = value match {
-    case Some(found) if isRight => Ok(found)
-    case _                      => Err(if (isEmpty) JsonError(_json_reason(reader), _json_path(reader), 1, 1) else open.error(reader, document))
-  }
-  _json_keep_input(json)
-  result
-}
+fn _readFrom[T](open: _Open, document: Int, strict: Bool, lastWins: Bool): Result[T, JsonError] =
+  _readAll[T](open.json(document), open.how(strict, lastWins), reader => open.error(reader, document))
 
 // Changing a text
 

@@ -224,6 +224,34 @@ class ChainSuite extends ProgramChecks:
       assert(outcome.errors.contains(message), outcome.errors)
   }
 
+  test("the first failure is that of the first step") {
+    val divide = "xs.map(x => 10 / (x - 2))"
+    def last(body: String, mode: BuildMode) =
+      val outcome = run(program(body), mode)
+      (outcome.status, outcome.output, outcome.errors.linesIterator.next())
+    // The index is wrong for the first element, and the division for the second one.
+    val first = "vl few = Array(1)\n" -> "division by zero"
+    for
+      (chain, apart) <- List(
+        s"print($divide.map(x => few[x]).sum)" -> s"vl a = $divide\nprint(a.map(x => few[x]).sum)",
+        s"print($divide.map(x => few[x]).toVector)" -> s"vl a = $divide\nprint(a.map(x => few[x]).toVector)",
+        s"print($divide.foldLeft(0, (a, b) => a + few[b]))" -> s"vl a = $divide\nprint(a.foldLeft(0, (a, b) => a + few[b]))",
+        s"print($divide.filter(x => few[x] > 0).take(1))" -> s"vl a = $divide\nprint(a.filter(x => few[x] > 0).take(1))",
+        s"print($divide.exists(x => few[x] > 0))" -> s"vl a = $divide\nprint(a.exists(x => few[x] > 0))",
+        s"for (x : $divide.map(x => few[x])) print(x)" -> s"vl a = $divide\nfor (x : a.map(x => few[x])) print(x)"
+      )
+      mode <- BuildMode.values
+    do
+      val (found, expected) = (last(first._1 + chain, mode), last(first._1 + apart, mode))
+      assert(found._3.endsWith(first._2), s"$chain, $mode: $found")
+      // The code that is apart has a line more, which has the division.
+      assertEquals(found.copy(_3 = ""), expected.copy(_3 = ""), s"$chain, $mode")
+      assertEquals(found._3.split(":")(1), expected._3.split(":")(1), s"$chain, $mode")
+    // With lazy steps, the first element goes all the way first.
+    for mode <- BuildMode.values do
+      assert(last(s"${first._1}print(${divide.replace("xs", "xs.lazy")}.map(x => few[x]).sum)", mode)._3.contains("there is no element -10"))
+  }
+
   /** What the compiler decides about each method that comes after a step. */
   private def decisions(body: String, mode: BuildMode): List[Boolean] =
     val loaded = Loader.load("test.jez", program(body), Packages.none)
@@ -244,9 +272,14 @@ class ChainSuite extends ProgramChecks:
       "xs.map(_ + counter.n).foldLeft(0, (a, b) => a + b)", "(0 until 9).flatMap(x => 0 until x).toVector", "xs.map(_.toDouble).filter(_ > 0.5).map(_ * 2.0)",
       "xs.filter(_ > 1).reduce(_ + _)", "xs.map(_ % 3).max", "xs.map(_ % 3).minOption", "xs.map(_ % 3).take(2).map(_ % 2)", "xs.filter(_ > 1).zipWithIndex.map(_[1])"
     )
-    for chain <- calculating; mode <- BuildMode.values do assert(isJoined(s"print($chain)", mode), s"$chain, $mode")
+    for chain <- calculating do assert(isJoined(s"print($chain)", BuildMode.Release), chain)
+    for chain <- List("xs.filter(_ > 1).size", "xs.map(x => \"$x\").join(\",\")", "xs.map(_ % 3).max", "xs.map(_ + 1).size", "xs.map(_ + 1).toVector", "xs.map(_ + 1).filter(_ > 1)") do
+      assert(isJoined(s"print($chain)", BuildMode.Development), chain)
+    // Two steps that can stop the program stay apart, and so do a step and what comes at the end.
+    for chain <- List("xs.map(places[_]).map(places[_])", "xs.map(places[_]).map(12 / _).sum", "xs.map(places[_]).foldLeft(0, (a, b) => a / b)"); mode <- BuildMode.values do
+      assert(!isJoined(s"print($chain)", mode), s"$chain, $mode")
     // In a development build, '+' can stop the program, and that would come too late or not at all.
-    for chain <- List("xs.map(_ + 1).foreach(x => print(x))", "print(xs.map(_ + 1).exists(_ == 3))", "print(xs.map(_ + 1).take(2).sum)", "for (x : xs.map(_ + 1)) print(x)") do
+    for chain <- List("print(xs.map(_ + 1).sum)", "xs.map(_ + 1).foreach(x => print(x))", "print(xs.map(_ + 1).exists(_ == 3))", "print(xs.map(_ + 1).take(2).sum)", "for (x : xs.map(_ + 1)) print(x)") do
       assert(isJoined(chain, BuildMode.Release), chain)
       assert(!isJoined(chain, BuildMode.Development), chain)
     val noticed = List(

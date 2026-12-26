@@ -105,6 +105,8 @@ print(sum)
 
 The numbers can also be of the type `Long`, as in `1L to 5000000000L`. With a name, that is a `LongRange`.
 
+A range can contain more than 2,147,483,647 elements. Then `size` stops the program because the count doesn't fit in an `Int`. You can still go through the range with `for` or read a few elements with `lazy.take`.
+
 `print` shows the numbers of a range, and `==` compares them:
 
 ```jez

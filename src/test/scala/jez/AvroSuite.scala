@@ -36,7 +36,7 @@ class AvroSuite extends WorkerChecks:
       |fn row(i: Int): Row = Row(
       |  i.toLong * 7919L % 100003L, "name ${i % 1000}${if (i % 5 == 0) " ż" else ""}", i.toDouble / 8.0, if (i % 2 == 0) Color.Red else Color.Blue,
       |  (0 until i % 4).map(k => "t$k").toVector, if (i % 3 == 0) None else Some("n$i"), (i - 500).toDecimal / Decimal("100"),
-      |  Instant.ofMillis(1700000000000L) + (i.toLong * 1000003L).microseconds, Date(1970, 1, 1) + (i % 30000).days
+      |  Instant.ofMilliseconds(1700000000000L) + (i.toLong * 1000003L).microseconds, Date(1970, 1, 1) + (i % 30000).days
       |)
       |""".stripMargin
 
@@ -66,7 +66,7 @@ class AvroSuite extends WorkerChecks:
         |record Test(a: Long, b: String)
         |record Tree(value: Int, children: Vector[Tree])
         |record Many(@decimal(6, 2) price: Decimal, at: Instant, t: Time, b: Bytes, m: Map[Int, Float], p: (Int, String), c: Char, s: Shape+)
-        |fn many(): Many = Many(Decimal("-1.5"), Instant.ofMillis(-1L), Time(1, 2, 3), "hi".toBytes, Map(5 -> 0.1f), (1, "ż"), 'x', Some(Shape.Square(3)))
+        |fn many(): Many = Many(Decimal("-1.5"), Instant.ofMilliseconds(-1L), Time(1, 2, 3), "hi".toBytes, Map(5 -> 0.1f), (1, "ż"), 'x', Some(Shape.Square(3)))
         |""".stripMargin,
       // The example of the specification
       "Test(27L, \"foo\").toAvro.toHex" -> "3606666f6f",

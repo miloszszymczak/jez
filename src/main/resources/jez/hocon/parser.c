@@ -235,12 +235,7 @@ static void hocon_quoted(HoconParser *h) {
     c = hocon_byte(h, p->at + 1);
     p->at += 2;
     if (c == 'u') {
-      uint32_t code = yaml_escaped_code(p, 4);
-      if (code >= 0xD800 && code < 0xDC00 && hocon_byte(h, p->at) == '\\' && hocon_byte(h, p->at + 1) == 'u') {
-        p->at += 2;
-        uint32_t second = yaml_escaped_code(p, 4);
-        code = second >= 0xDC00 && second < 0xE000 ? 0x10000 + ((code - 0xD800) << 10) + second - 0xDC00 : 0xD800;
-      }
+      uint32_t code = yaml_escaped_pair(p);
       if (code >= 0xD800 && code < 0xE000) hocon_fail(h, place, "there is no such character");
       yaml_put_code(&p->buffer, code);
       continue;

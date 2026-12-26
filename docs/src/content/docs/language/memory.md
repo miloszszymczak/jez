@@ -76,4 +76,6 @@ A `weak` field has an optional type, and is `None` once the object is gone. Here
 
 An object lives at least until the end of the block of every variable that holds it, so a `weak` field can't become `None` before that.
 
+`jez run --memory file.jez` tells how many objects a program never freed, such as `2 objects not freed`. If it says nothing, there are no such circles. The functions of a class can be part of one too: a function value that an object keeps, and that uses this object.
+
 The type of a `weak` field is a class, or a trait that only classes extend.

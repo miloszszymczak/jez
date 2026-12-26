@@ -1,4 +1,6 @@
 // Takes numbers and tasks out of priority queues, also while more are added.
+import measure.rounds
+
 record Task(name: String, due: Int)
 
 fn round(names: Vector[String]): Int = {
@@ -27,5 +29,5 @@ fn round(names: Vector[String]): Int = {
 
 fn main(): Unit = {
   vl names = (0 until 1000).map(i => "Task $i")
-  for (_ : 0 until 40) print(round(names))
+  rounds(_ => round(names))
 }

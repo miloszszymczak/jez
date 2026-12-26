@@ -377,24 +377,21 @@ int32_t jez_http_chunks(Array *state, const Array *from, int32_t at, int32_t end
   return at;
 }
 
-// Copies bytes into an array with enough room.
-void jez_http_copy(const Array *from, int32_t start, int32_t end, Array *to, int32_t at) { memcpy(BYTES(to) + at, BYTES(from) + start, (size_t)(end - start)); }
+// Copies a text into an array with enough room.
 void jez_http_copy_text(const Text *from, Array *to, int32_t at) { memcpy(BYTES(to) + at, from->bytes, (size_t)from->length); }
 
 // Some bytes as a text. Without UTF-8, each byte is a character, as in old programs.
-Text *jez_http_text(const Array *from, int32_t start, int32_t end) {
-  const unsigned char *bytes = BYTES(from) + start;
-  int32_t size = end - start, others = 0;
-  if (is_utf8(bytes, size)) return text_of((const char *)bytes, size);
-  for (int32_t i = 0; i < size; i++) others += bytes[i] >= 0x80;
+static Text *text_or_latin(const char *bytes, int32_t size) {
+  if (is_utf8((const unsigned char *)bytes, size)) return text_of(bytes, size);
+  int32_t others = 0;
+  for (int32_t i = 0; i < size; i++) others += (unsigned char)bytes[i] >= 0x80;
   Text *text = new_text((int64_t)size + others, size);
   char *to = text->bytes;
-  for (int32_t i = 0; i < size; i++) {
-    if (bytes[i] >= 0x80) *to++ = (char)(0xC0 | bytes[i] >> 6);
-    *to++ = (char)(bytes[i] >= 0x80 ? 0x80 | (bytes[i] & 0x3F) : bytes[i]);
-  }
+  for (int32_t i = 0; i < size; i++) to += encode((unsigned char)bytes[i], to);
   return text;
 }
+
+Text *jez_http_text(const Array *from, int32_t start, int32_t end) { return text_or_latin((const char *)BYTES(from) + start, end - start); }
 
 // Writing. Nothing that a program puts into a message can start a new line.
 

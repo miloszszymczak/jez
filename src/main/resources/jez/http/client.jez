@@ -17,9 +17,9 @@ class Client(
   vl redirects: Int = 10,
   vl trust: Trust+ = None
 ) {
-  vl _idle = Shared._create(MtVector(_room[_Idle](0)))
+  vl _idle = Shared._create(MtVector[_Idle]())
   // Connections with HTTP/2, which several requests use at once.
-  vl _shared = Shared._create(MtVector(_room[_Open](0)))
+  vl _shared = Shared._create(MtVector[_Open]())
 
   // These give an error for an answer with a status from 400 on.
   fn get(path: String, query: Vector[(String, String)] = Vector(_room[(String, String)](0)), headers: Headers = Headers._create()): Result[Response, HttpError] =
@@ -51,14 +51,15 @@ class Client(
       vl status = response.status
       vl isMoved = status == 301 || status == 302 || status == 303 || status == 307 || status == 308
       response.headers.get("Location") match {
-        case Some(location) if isMoved && redirects > 0 && !(address.isSecure && location.take(7).toLowerCase == "http://") =>
+        // A body in parts can't start again, so the program has to decide what to send there.
+        case Some(location) if isMoved && redirects > 0 && !(status > 303 && next._parts.nonEmpty) && !(address.isSecure && location.take(7).toLowerCase == "http://") =>
           if (left == 0) _quit[Unit](HttpError(502, "there are more than $redirects redirects", Some(response)))?
           left -= 1
           vl target = _readUrl(_resolved(address, location))?
           // What proves who the user is isn't for others.
           if (target.origin != address.origin) next = Request(next.method, next.target, next.headers.removed("Authorization").removed("Cookie").removed("Host"), next.body, _parts = next._parts)
           if (status == 303 && next.method != "HEAD" || status < 303 && next.method == "POST")
-            next = Request("GET", next.target, next.headers.removed("Content-Type"))
+            next = Request("GET", next.target, _withoutBody(next.headers))
           address = target
         case _ => result = Some(response)
       }
@@ -82,7 +83,7 @@ class Client(
     vl response = http._readAnswerHead()?
     if (response.status >= 400) {
       // Only its start, if it is long.
-      vl all = MtVector(_room[Byte](0))
+      vl all = MtVector[Byte]()
       http._useBody(timeout, part => {
         for (b : part._toArray) all.add(b)
         all.size < 65536
@@ -111,8 +112,8 @@ class Client(
     if (response.status < 400) Ok(response)
     else {
       // Only its start, if it is long.
-      vl all = MtVector(_room[Byte](0))
-      response.stream.take(16).each(part => if (all.size < 65536) for (b : part._toArray) all.add(b))
+      vl all = MtVector[Byte]()
+      response.stream.take(16).foreach(part => if (all.size < 65536) for (b : part._toArray) all.add(b))
       _failed(request, Response(head.status, head.headers, all.toVector))
     }
   }
@@ -120,7 +121,7 @@ class Client(
   // Opens a WebSocket. The address can start with 'ws://' or 'wss://', and otherwise
   // with 'http' or 'https'. 'protocols' are those that this side knows, and
   // 'socket.protocol' is the one that the server has chosen. 'timeout' is for the start.
-  fn socket(path: String, headers: Headers = Headers._create(), protocols: Vector[String] = Vector(_room[String](0))): Result[WebSocket, HttpError] = {
+  fn socket(path: String, headers: Headers = Headers._create(), protocols: Vector[String] = Vector[String]()): Result[WebSocket, HttpError] = {
     vl start = _asHttp(base)
     vl address = _readUrl(_joined(start, _asHttp(path)))?
     vl home = if (start.isEmpty) "" else _readUrl(start)?.origin
@@ -134,7 +135,7 @@ class Client(
     http._upgrades = true
     http.send(request)?
     vl head = http._readAnswerHead()?
-    if (head.status != 101) _failed(request, Response(head.status, head.headers, http._readBody(504).getOrElse(Vector(_room[Byte](0)))))?
+    if (head.status != 101) _failed(request, Response(head.status, head.headers, http._readBody(504).getOrElse(Vector[Byte]())))?
     vl chosen = head.headers.get("Sec-WebSocket-Protocol").getOrElse("")
     vl isRight = _hasWord(head.headers, "Upgrade", "websocket") && _hasWord(head.headers, "Connection", "upgrade") && head.headers.get("Sec-WebSocket-Accept") == Some(_acceptOf(key))
     if (!isRight || !chosen.isEmpty && !protocols.contains(chosen) || head.headers.contains("Sec-WebSocket-Extensions"))
@@ -198,7 +199,7 @@ class Client(
         }
     }
     vl response = answer?
-    if (!unzips || response.body.isEmpty || response.headers.all("Content-Encoding").map(c => c.trim.toLowerCase) != Vector(Array.fill(1, "gzip"))) Ok(response)
+    if (!unzips || response.body.isEmpty || response.headers.all("Content-Encoding").map(c => c.trim.toLowerCase) != Vector(_only("gzip"))) Ok(response)
     else _unzipped(response.body, limits.bodySize) match {
       case Some(body) => Ok(Response(response.status, response.headers.removed("Content-Encoding").removed("Content-Length"), body))
       case None       => Err(HttpError(502, "the body of the answer is damaged or too large"))
@@ -244,7 +245,7 @@ class Client(
   fn _shareTwo(origin: String, connection: Connection): _Two = {
     vl two = _Two(connection, HttpLimits(limits.headSize, limits.headerCount, limits.bodySize, 30.seconds, timeout, timeout), false)
     two._begin()
-    vl work = Future._create({ two._run(Vector(_room[Byte](0)), r => Response(500), r => false) })
+    vl work = Future._create({ two._run(Vector[Byte](), r => Response(500), r => false) })
     vl open = _Open(origin, two, work)
     _shared.use { all => all.add(open) }
     two
@@ -296,13 +297,17 @@ extension (result: Result[Response, HttpError]) {
 record _Open(origin: String, two: _Two, work: Future[Unit])
 record _Idle(origin: String, connection: Connection, since: Stopwatch)
 
+private fn _withoutBody(headers: Headers): Headers = headers.removed("Content-Type").removed("Content-Encoding").removed("Content-Language").removed("Content-Length")
+
 private vl _tooLate = HttpError(504, "the answer took too long")
 
 private fn _jsonRequest[T: _Written](method: String, path: String, body: T, headers: Headers): Request =
   Request(method, path, if (headers.contains("Content-Type")) headers else headers.add("Content-Type", "application/json"), body.toJsonBytes)
 
-private fn _withQuery(path: String, query: Vector[(String, String)]): String =
+private fn _withQuery(address: String, query: Vector[(String, String)]): String = {
+  vl path = _before(address, "#")
   if (query.isEmpty) path else "$path${if (path.contains("?")) "&" else "?"}${Url.query(query*)}"
+}
 
 // Addresses
 
@@ -314,26 +319,79 @@ private fn _isComplete(address: String): Bool = {
 private fn _asHttp(address: String): String =
   if (address.take(5).toLowerCase == "ws://") "http${address.drop(2)}" else if (address.take(6).toLowerCase == "wss://") "https${address.drop(3)}" else address
 
+// 'base' stands before each path, so '/users' stays behind the path of 'base'.
 private fn _joined(base: String, path: String): String =
   if (base.isEmpty || _isComplete(path)) path
   else {
-    vl start = if (base.endsWith("/")) base.take(base.size - 1) else base
-    if (path.isEmpty || path.startsWith("/") || path.startsWith("?")) start + path else "$start/$path"
+    vl start = _splitAddress(base)
+    vl more = _splitAddress(path)
+    vl folder = if (start.path.endsWith("/")) start.path.take(start.path.size - 1) else start.path
+    if (more.path.isEmpty) "${start.origin}$folder${if (more.query.isEmpty) start.query else more.query}"
+    else "${start.origin}${_withoutDots(if (more.path.startsWith("/")) folder + more.path else "$folder/${more.path}")}${more.query}"
   }
 
-// Where a 'Location' leads.
-private fn _resolved(from: Url, location: String): String =
-  if (_isComplete(location)) location
-  else if (location.startsWith("//")) "${_schemeOf(from)}:$location"
+// Where a 'Location' leads, as in RFC 3986, 5.2. What is behind a '#' is only for the client.
+private fn _resolved(from: Url, location: String): String = {
+  vl own = "${_schemeOf(from)}://${from.host}"
+  if (_hasScheme(location)) _normal(location)
+  else if (location.startsWith("//")) _normal("${_schemeOf(from)}:$location")
   else {
-    vl path = Request("GET", from.target).path
-    vl start = "${_schemeOf(from)}://${from.host}"
-    if (location.startsWith("/")) start + location
-    else if (location.startsWith("?") || location.isEmpty) start + path + location
+    vl start = _splitAddress(own + from.target)
+    vl more = _splitAddress(location)
+    if (more.path.isEmpty) "$own${start.path}${if (more.query.isEmpty) start.query else more.query}"
+    else if (more.path.startsWith("/")) "$own${_withoutDots(more.path)}${more.query}"
     else {
-      vl parts = path.split("/")
-      "$start${parts.take(parts.size - 1).join("/")}/$location"
+      vl parts = start.path.split("/")
+      "$own${_withoutDots("${parts.take(parts.size - 1).join("/")}/${more.path}")}${more.query}"
     }
+  }
+}
+
+// 'origin' is empty for an address without a host, and 'query' has its '?'.
+private record _AddressParts(origin: String, path: String, query: String)
+
+private fn _splitAddress(address: String): _AddressParts = {
+  vl shown = _before(address, "#")
+  vl whole = _before(shown, "?")
+  vl start = if (!_isComplete(whole)) 0 else {
+    vl host = whole.indexOf("://").getOrElse(0) + 3
+    host + _before(whole.drop(host), "/").size
+  }
+  _AddressParts(whole.take(start), whole.drop(start), shown.drop(whole.size))
+}
+private fn _before(text: String, mark: String): String = text.indexOf(mark) match {
+  case Some(index) => text.take(index)
+  case None        => text
+}
+
+private fn _normal(address: String): String = {
+  vl parts = _splitAddress(address)
+  "${parts.origin}${_withoutDots(parts.path)}${parts.query}"
+}
+
+// Such as 'https:' or 'mailto:'. A name of a scheme is a token too.
+private fn _hasScheme(address: String): Bool = {
+  vl start = _before(_before(_before(address, "#"), "?"), "/")
+  start.indexOf(":") match {
+    case Some(index) => index > 0 && start[0].isLetter && _http_is_token(start.take(index))
+    case None        => false
+  }
+}
+
+// Follows '.' and '..' in a path. '%2e' is the same as '.', so it counts too.
+private fn _withoutDots(path: String): String =
+  if (!path.contains(".") && !path.contains("%2")) path
+  else {
+    vl result = MtVector[String]()
+    vl parts = path.split("/")
+    for (i : 0 until parts.size) {
+      vl plain = parts[i].replace("%2e", ".").replace("%2E", ".")
+      if (plain == "." || plain == "..") {
+        if (plain == ".." && result.size > 1) result.removeAt(result.size - 1)
+        if (i == parts.size - 1) result.add("")
+      } else result.add(parts[i])
+    }
+    result.toVector.join("/")
   }
 
 private fn _schemeOf(address: Url): String = if (address.isSecure) "https" else "http"

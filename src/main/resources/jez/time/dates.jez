@@ -201,7 +201,7 @@ record Time(hour: Int, minute: Int, second: Int, nanosecond: Int) extends Ordere
   fn floor(step: Duration): Time = {
     if (!(step > Duration.zero) || step._seconds > 86400L) _stop("the step must be longer than 0 and at most 24 hours")
     vl nanos = _seconds.toLong * 1000000000L + nanosecond.toLong
-    vl result = nanos - nanos % step.toNanos
+    vl result = nanos - nanos % step.toNanoseconds
     _timeAt((result / 1000000000L).toInt, (result % 1000000000L).toInt)
   }
 

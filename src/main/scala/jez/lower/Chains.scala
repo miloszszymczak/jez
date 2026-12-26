@@ -3,6 +3,7 @@ package jez.lower
 import scala.collection.mutable
 
 import jez.core
+import jez.core.Effect
 import jez.core.Expr as Core
 import jez.typed.*
 
@@ -98,7 +99,9 @@ private object Chains:
       if isOther || passes != 1 then Passing.Never else if isEarly then Passing.Early else Passing.Whole
 
 /** What functions do besides giving a result. */
-private final class Effects(functions: List[core.Function]):
+private final class Effects(functions: List[core.Function], externals: List[core.External]):
+  private val inC = externals.map(function => function.name -> function.effects).toMap
+  private def has(name: String, effects: Effect*): Boolean = inC.get(name).exists(found => effects.exists(found))
   private val byName = functions.map(function => function.name -> function).toMap
   private val changing = mutable.Map.empty[String, Boolean]
   private val ending = mutable.Map.empty[String, Boolean]
@@ -129,9 +132,25 @@ private final class Effects(functions: List[core.Function]):
     case Some(answer) => answer
     case None =>
       ending(name) = false // for a function that calls itself
-      val answer = byName.get(name).fold(Effects.endingExternals.exists(name.startsWith))(function => ends(function.body))
+      val answer = byName.get(name).fold(has(name, Effect.Ends))(function => ends(function.body))
       ending(name) = answer
       answer
+
+  /** Whether a function of the library can stop the program. Its own loops end. The functions in
+    * `written` are those of the program, so they can also go on forever. `except` are known already.
+    */
+  def canStop(name: String, written: collection.Set[String], except: Set[String]): Boolean =
+    val seen = mutable.Set.from(except)
+    def isStopping(name: String): Boolean = seen.add(name) && {
+      if written(name) then !alwaysEnds(name)
+      else byName.get(name).fold(!has(name, Effect.Ends, Effect.Runs))(function => look(function.body))
+    }
+    def look(expr: Core): Boolean = (expr match
+      case _: (Core.Checked | Core.Stop | Core.StopAtIndex) => true
+      case Core.Call(name, _)                               => isStopping(name)
+      case _                                                => false
+    ) || expr.parts.exists(look)
+    isStopping(name)
 
   private def ends(expr: Core): Boolean =
     (expr match
@@ -139,7 +158,3 @@ private final class Effects(functions: List[core.Function]):
       case Core.Call(name, _) => alwaysEnds(name)
       case _                  => true
     ) && expr.parts.forall(ends)
-
-private object Effects:
-  /** What the names of functions in C start with that can't stop the program. */
-  private val endingExternals = List("llvm.", "cr_", "jez_text_equal", "jez_text_compare", "jez_text_hash", "jez_text_long_hash", "jez_text_join")

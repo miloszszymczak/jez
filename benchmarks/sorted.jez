@@ -1,4 +1,6 @@
 // Adds to sorted maps, finds and removes keys, and goes through them in order.
+import measure.rounds
+
 fn round(seed: Int): Int = {
   vl names = Array.tabulate(2000) { i => "name${i * 7919 % 2003}" }
   mt numbers = SortedMap[Int, Int]()
@@ -24,4 +26,4 @@ fn round(seed: Int): Int = {
   sum
 }
 
-fn main(): Unit = for (i : 0 until 40) print(round(i))
+fn main(): Unit = rounds(i => round(i))

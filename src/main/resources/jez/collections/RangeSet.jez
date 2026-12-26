@@ -90,16 +90,11 @@ record RangeSet[T](_tree: _Tree[T, T] = _emptyTree[T, T]()) extends _Collection[
     RangeSet(tree)
   }
 
-  fn filter(f: Span[T] => Bool): RangeSet[T] = {
-    vl spans = for (span : _fresh if f(span)) yield span
-    RangeSet.from(spans)
-  }
+  fn filter(f: Span[T] => Bool): RangeSet[T] = RangeSet.from(_thoseThat(_fresh, f))
 
   fn partition(f: Span[T] => Bool): (RangeSet[T], RangeSet[T]) = {
-    mt fitting = _emptyTree[T, T]()
-    mt others = _emptyTree[T, T]()
-    for (span : this) if (f(span)) fitting = _withSpan(fitting, span) else others = _withSpan(others, span)
-    (RangeSet(fitting), RangeSet(others))
+    vl (fitting, others) = _splitBy(_fresh, f)
+    (RangeSet.from(fitting), RangeSet.from(others))
   }
 
   object {

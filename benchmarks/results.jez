@@ -1,4 +1,6 @@
 // Evaluates formulas made of digits, and passes errors up through several functions.
+import measure.rounds
+
 enum Problem {
   case UnknownSymbol(position: Int)
   case DividedByZero(position: Int)
@@ -68,4 +70,4 @@ fn round(): Long = {
   total
 }
 
-fn main(): Unit = for (_ : 0 until 40) print(round())
+fn main(): Unit = rounds(_ => round())

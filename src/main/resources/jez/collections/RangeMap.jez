@@ -56,31 +56,14 @@ record RangeMap[T, V](_tree: _Tree[T, (T, V)] = _emptyTree[T, (T, V)]()) extends
     RangeMap(tree)
   }
 
-  fn filter(f: ((Span[T], V)) => Bool): RangeMap[T, V] = {
-    vl pairs = for (pair : _fresh if f(pair)) yield pair
-    RangeMap.from(pairs)
-  }
+  fn filter(f: ((Span[T], V)) => Bool): RangeMap[T, V] = RangeMap.from(_thoseThat(_fresh, f))
 
   fn partition(f: ((Span[T], V)) => Bool): (RangeMap[T, V], RangeMap[T, V]) = {
-    mt fitting = RangeMap[T, V]()
-    mt others = RangeMap[T, V]()
-    for (pair : this) if (f(pair)) fitting = fitting.append(pair) else others = others.append(pair)
-    (fitting, others)
+    vl (fitting, others) = _splitBy(_fresh, f)
+    (RangeMap.from(fitting), RangeMap.from(others))
   }
 
-  fn _write(name: String): Unit = {
-    printch(name)
-    printch('(')
-    mt isFirst = true
-    for ((span, value) : this) {
-      if (isFirst) isFirst = false
-      else printch(", ")
-      printch(span)
-      printch(" -> ")
-      printch(value)
-    }
-    printch(')')
-  }
+  fn _write(name: String): Unit = _writePairs(_fresh, name)
 
   object {
     fn from[T, V](pairs: _Items[(Span[T], V)]): RangeMap[T, V] = RangeMap[T, V]() + pairs

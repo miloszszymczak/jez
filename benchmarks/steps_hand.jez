@@ -1,0 +1,16 @@
+// The work of 'steps_eager.jez' as a loop written by hand.
+import measure.rounds
+
+fn round(values: Vector[Int], number: Int): Int = {
+  mt sum = 0
+  for (v : values) {
+    vl x = v * 7 + number
+    if (x % 3 != 0) sum += (x ^ 5) & 1023
+  }
+  sum
+}
+
+fn main(): Unit = {
+  vl values = (0 until 1000000).toVector
+  rounds(i => round(values, i))
+}

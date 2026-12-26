@@ -101,7 +101,7 @@ fn main(): Unit = print(Instant.now() + 1.months)
 
 Between two dates, `daysUntil` gives a number and `until` a `Period`. Subtracting two values of any other type gives a `Duration`.
 
-`toHours`, `toSeconds`, `toMillis` and so on give the whole units in a `Duration`. `a.ratio(b)` says how many times `b` fits into `a`.
+`toHours`, `toSeconds`, `toMilliseconds` and so on give the whole units in a `Duration`. `a.ratio(b)` says how many times `b` fits into `a`.
 
 ## Dates
 

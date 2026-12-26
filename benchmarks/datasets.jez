@@ -1,4 +1,6 @@
 // Filters, groups, sorts and joins a table of records.
+import measure.rounds
+
 record Sale(id: Int, shop: String, item: Int, price: Double, count: Int, day: Int)
 record Shop(name: String, area: Int)
 
@@ -16,5 +18,5 @@ fn round(sales: Dataset[Sale], shops: Dataset[Shop]): Int = {
 fn main(): Unit = {
   vl sales = (0 until 200000).map(sale(_)).toDataset
   vl shops = (0 until 101).map(i => Shop("shop $i", i)).toDataset
-  for (_ : 0 until 40) print(round(sales, shops))
+  rounds(_ => round(sales, shops))
 }

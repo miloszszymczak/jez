@@ -1,5 +1,6 @@
 // Sets rates for spans of time, and looks up the rate at some times.
 import jez.collections.{Span, RangeMap}
+import measure.rounds
 
 fn round(seed: Int): Long = {
   mt rates = RangeMap[Int, Int]().updated(Span(0, 70000), 0)
@@ -14,4 +15,4 @@ fn round(seed: Int): Long = {
   sum + rates.size.toLong
 }
 
-fn main(): Unit = for (i : 0 until 40) print(round(i))
+fn main(): Unit = rounds(i => round(i))

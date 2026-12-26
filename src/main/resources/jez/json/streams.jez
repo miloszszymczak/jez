@@ -32,10 +32,10 @@ class JsonReader(_more: () => Result[Bytes, Error], _depth: Int) {
 
   object {
     fn of(text: String, depth: Int = 128): JsonReader = {
-      mt isDone = _Count(0)
+      mt isDone = _Cell(0)
       JsonReader(() => {
         isDone._value += 1
-        Ok(if (isDone._value == 1) text.toBytes else Vector(_room[Byte](0)))
+        Ok(if (isDone._value == 1) text.toBytes else Vector[Byte]())
       }, depth)
     }
 
@@ -48,11 +48,11 @@ class JsonReader(_more: () => Result[Bytes, Error], _depth: Int) {
         vl isWhole = _get(source, 4) != 0L
         vl whole = _fullBytes(if (isWhole) _get(source, 2).toInt else 0)
         if (isWhole) _file_bytes(whole)
-        vl isFirst = _Count(1)
+        vl isFirst = _Cell(1)
         Ok(JsonReader(() => {
           if (isWhole) {
             isFirst._value -= 1
-            Ok(if (isFirst._value == 0) Vector(whole) else Vector(_room[Byte](0)))
+            Ok(if (isFirst._value == 0) Vector(whole) else Vector[Byte]())
           } else {
             vl left = _get(source, 2) - _get(source, 3)
             vl next = _fullBytes(if (left < 1048576L) left.toInt else 1048576)
@@ -563,8 +563,8 @@ class JsonWriter(_write: Array[String] => String, _finish: Bool => String, _limi
 }
 
 // Puts the end of 'from' and all pieces into 'to'.
-fn _json_join_bytes(from: Array[Byte], start: Int, more: Array[Array[Byte]], to: Array[Byte]): Unit = _native
-fn _json_space_end(bytes: Array[Byte], from: Int): Int = _native
-fn _json_value_end(bytes: Array[Byte], from: Int, isLast: Bool, state: Array[Long]): Int = _native
-fn _json_open_part(reader: Array[Byte], bytes: Array[Byte], from: Int, to: Int, depth: Int, strict: Bool): Unit = _native
-fn _json_advance(bytes: Array[Byte], from: Int, to: Int, place: Array[Long]): Unit = _native
+fn _json_join_bytes(from: Array[Byte], start: Int, more: Array[Array[Byte]], to: Array[Byte]): Unit = _native("local")
+fn _json_space_end(bytes: Array[Byte], from: Int): Int = _native("local")
+fn _json_value_end(bytes: Array[Byte], from: Int, isLast: Bool, state: Array[Long]): Int = _native("local")
+fn _json_open_part(reader: Array[Byte], bytes: Array[Byte], from: Int, to: Int, depth: Int, strict: Bool): Unit = _native("local")
+fn _json_advance(bytes: Array[Byte], from: Int, to: Int, place: Array[Long]): Unit = _native("local")

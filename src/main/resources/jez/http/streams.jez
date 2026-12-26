@@ -124,7 +124,7 @@ fn _eventsIn(parts: Stream[Bytes]): Stream[Event] = {
   vl start = parts._start
   Stream(() => {
     vl next = start()
-    vl found = MtVector(_room[Event](0))
+    vl found = MtVector[Event]()
     vl reader = _EventReader(event => {
       found.add(event)
       true

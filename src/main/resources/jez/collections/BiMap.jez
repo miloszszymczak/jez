@@ -48,32 +48,11 @@ record BiMap[K, V](_forward: _Table[K, V] = _newTable[K, V](0), _backward: _Tabl
     }
   }
 
-  fn filter(f: ((K, V)) => Bool): BiMap[K, V] = {
-    vl forward = _newTable[K, V](0)
-    vl backward = _newTable[V, K](0)
-    for (pair : this) if (f(pair)) {
-      forward._put(pair[0], pair[1])
-      backward._put(pair[1], pair[0])
-    }
-    BiMap(forward, backward)
-  }
+  fn filter(f: ((K, V)) => Bool): BiMap[K, V] = _biMapOf(_thoseThat(_fresh, f))
 
   fn partition(f: ((K, V)) => Bool): (BiMap[K, V], BiMap[K, V]) = {
-    vl fitting = _newTable[K, V](0)
-    vl fittingBack = _newTable[V, K](0)
-    vl others = _newTable[K, V](0)
-    vl othersBack = _newTable[V, K](0)
-    for (pair : this) {
-      if (f(pair)) {
-        fitting._put(pair[0], pair[1])
-        fittingBack._put(pair[1], pair[0])
-      }
-      else {
-        others._put(pair[0], pair[1])
-        othersBack._put(pair[1], pair[0])
-      }
-    }
-    (BiMap(fitting, fittingBack), BiMap(others, othersBack))
+    vl (fitting, others) = _splitBy(_fresh, f)
+    (_biMapOf(fitting), _biMapOf(others))
   }
 
   object {
@@ -86,9 +65,12 @@ record BiMap[K, V](_forward: _Table[K, V] = _newTable[K, V](0), _backward: _Tabl
   }
 }
 
+// The pairs come from another 'BiMap', so no value is there twice.
+private fn _biMapOf[K, V](pairs: Array[(K, V)]): BiMap[K, V] = BiMap(_tableOf(pairs), _tableOf(for (pair : pairs) yield (pair[1], pair[0])))
+
 private fn _biMapNeedsUpdate[K, V](backward: _Table[V, K], key: K, value: V): Bool = {
   vl owner = backward._find(value)
-  if (owner >= 0 && _get(backward._values, owner) != key)
+  if (owner >= 0 && !_sameValue(_get(backward._values, owner), key))
     _stop("the value $value already belongs to the key ${_get(backward._values, owner)}")
   owner < 0
 }

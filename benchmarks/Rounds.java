@@ -1,13 +1,17 @@
+import java.util.ArrayList;
 import java.util.function.Supplier;
 
 class Rounds {
-  /** Prints each round's result, and the average time of the second half, once the JVM is warmed up. */
+  /** Prints each round's result, and then how long each one took, so that printing doesn't count. */
   static void run(int rounds, Supplier<Object> round) {
-    long start = 0;
+    var results = new ArrayList<Object>();
+    var times = new StringBuilder("times");
     for (int i = 0; i < rounds; i++) {
-      if (i == rounds / 2) start = System.nanoTime();
-      System.out.println(round.get());
+      long start = System.nanoTime();
+      results.add(round.get());
+      times.append(' ').append(System.nanoTime() - start);
     }
-    System.err.println((System.nanoTime() - start) / 1e6 / (rounds - rounds / 2));
+    results.forEach(System.out::println);
+    System.out.println(times);
   }
 }

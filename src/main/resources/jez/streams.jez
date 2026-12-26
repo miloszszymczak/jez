@@ -16,7 +16,7 @@ record StreamError(message: String) extends Error
 // element after the other. If an error ends the stream, the reader gets it.
 //
 // The functions can run in other 'Future's, so they can't use changeable data from
-// outside. Only 'each' and 'fold' can, because these run where they are called.
+// outside. Only 'foreach' and 'foldLeft' can, because these run where they are called.
 record Stream[out T](_start: () => () => _Next[T]) {
   fn map[B](f: T => B): Stream[B] = {
     vl start = _start
@@ -60,13 +60,13 @@ record Stream[out T](_start: () => () => _Next[T]) {
       vl inner = _Cell[(() => _Next[B])+](None)
       () => {
         mt result: _Next[B]+ = None
-        while (result.isEmpty) inner.value match {
+        while (result.isEmpty) inner._value match {
           case Some(more) => more() match {
-            case _Over(None) => inner.value = None
+            case _Over(None) => inner._value = None
             case other       => result = Some(other)
           }
           case None => next() match {
-            case _Item(x) => inner.value = Some(f(x)._start())
+            case _Item(x) => inner._value = Some(f(x)._start())
             case _Over(e) => result = Some(_Over(e))
           }
         }
@@ -81,8 +81,8 @@ record Stream[out T](_start: () => () => _Next[T]) {
     Stream(() => {
       vl next = start()
       vl left = _Cell(count)
-      () => if (left.value > 0) {
-        left.value -= 1
+      () => if (left._value > 0) {
+        left._value -= 1
         next()
       } else _Over(None)
     })
@@ -94,8 +94,8 @@ record Stream[out T](_start: () => () => _Next[T]) {
       vl next = start()
       vl left = _Cell(count)
       () => _nextItem(next, x => {
-        vl isDropped = left.value > 0
-        if (isDropped) left.value -= 1
+        vl isDropped = left._value > 0
+        if (isDropped) left._value -= 1
         !isDropped
       })
     })
@@ -118,8 +118,8 @@ record Stream[out T](_start: () => () => _Next[T]) {
       vl next = start()
       vl drops = _Cell(true)
       () => _nextItem(next, x => {
-        if (drops.value) drops.value = f(x)
-        !drops.value
+        if (drops._value) drops._value = f(x)
+        !drops._value
       })
     })
   }
@@ -131,8 +131,8 @@ record Stream[out T](_start: () => () => _Next[T]) {
       vl count = _Cell(-1)
       () => next() match {
         case _Item(x) =>
-          count.value += 1
-          _Item((x, count.value))
+          count._value += 1
+          _Item((x, count._value))
         case _Over(e) => _Over(e)
       }
     })
@@ -163,8 +163,8 @@ record Stream[out T](_start: () => () => _Next[T]) {
       vl last = _Cell(start)
       () => next() match {
         case _Item(x) =>
-          last.value = f(last.value, x)
-          _Item(last.value)
+          last._value = f(last._value, x)
+          _Item(last._value)
         case _Over(e) => _Over(e)
       }
     })
@@ -183,57 +183,36 @@ record Stream[out T](_start: () => () => _Next[T]) {
     Stream(() => {
       vl next = _Cell(start())
       vl isFirst = _Cell(true)
-      () => next.value() match {
+      () => next._value() match {
         case _Over(None) =>
-          if (isFirst.value) {
-            isFirst.value = false
-            next.value = startOther()
-            next.value()
+          if (isFirst._value) {
+            isFirst._value = false
+            next._value = startOther()
+            next._value()
           } else _Over(None)
         case found => found
       }
     })
   }
 
-  // Vectors with this many elements. The last one can have fewer. With 'within', one
-  // also ends when its first element has waited for that long.
-  fn grouped(size: Int, within: Duration+ = None): Stream[Vector[T]] = {
+  // Vectors with this many elements. The last one can have fewer.
+  fn grouped(size: Int): Stream[Vector[T]] = {
     if (size < 1) _stop("a group needs at least 1 element, not $size")
     vl start = _start
     Stream(() => {
-      vl next: Duration+ => _Next[T]+ = within match {
-        case Some(_) =>
-          vl timed = _timedOf(start, size)
-          limit => timed._next(limit)
-        case None =>
-          vl plain = start()
-          limit => Some(plain())
-      }
-      vl last = _Cell[_Next[Vector[T]]+](None)
-      () => last.value match {
-        case Some(end) => end
-        case None =>
-          mt group = _room[T](0)
-          mt end: _Next[Vector[T]]+ = None
-          mt goesOn = true
-          mt watch = Stopwatch()
-          while (goesOn) {
-            vl limit = within match {
-              case Some(time) if group.size > 0 => Some(time - watch.elapsed)
-              case _                            => None
-            }
-            next(limit) match {
-              case Some(_Item(x)) =>
-                if (group.size == 0) watch = Stopwatch()
-                _push(group, x)
-              case Some(_Over(e)) => end = Some(_Over(e))
-              case None           => goesOn = false
-            }
-            if (group.size == size || !end.isEmpty) goesOn = false
-          }
-          last.value = end
-          if (group.size > 0) _Item(Vector(group)) else end.getOrElse(_Over(None))
-      }
+      vl next = start()
+      _groupsOf(size, None, limit => Some(next()))
+    })
+  }
+
+  // The same, but a group also ends when its first element has waited for that long. The
+  // stream before it runs in a 'Future' of its own.
+  fn groupedWithin(size: Int, limit: Duration): Stream[Vector[T]] = {
+    if (size < 1) _stop("a group needs at least 1 element, not $size")
+    vl start = _start
+    Stream(() => {
+      vl timed = _timedOf(start, size)
+      _groupsOf(size, Some(limit), left => timed._next(left))
     })
   }
 
@@ -291,10 +270,10 @@ record Stream[out T](_start: () => () => _Next[T]) {
         mt result: _Next[T]+ = None
         while (result.isEmpty) channel.receive() match {
           case Some(_Over(None)) =>
-            left.value -= 1
-            if (left.value == 0) result = Some(_Over(None))
+            left._value -= 1
+            if (left._value == 0) result = Some(_Over(None))
           case Some(_Over(e)) =>
-            work.value = Vector(_room[Future[Unit]](0))
+            work._value = Vector[Future[Unit]]()
             result = Some(_Over(e))
           case other => result = other
         }
@@ -320,11 +299,11 @@ record Stream[out T](_start: () => () => _Next[T]) {
       vl last = _Cell[Stopwatch+](None)
       () => next() match {
         case _Item(x) =>
-          last.value match {
+          last._value match {
             case Some(watch) => sleep(every - watch.elapsed)
             case None        => ()
           }
-          last.value = Some(Stopwatch())
+          last._value = Some(Stopwatch())
           _Item(x)
         case other => other
       }
@@ -339,12 +318,12 @@ record Stream[out T](_start: () => () => _Next[T]) {
       vl next = _Cell(start())
       vl left = _Cell(times)
       () => {
-        mt found = next.value()
-        while (left.value > 0 && _isBroken(found)) {
-          left.value -= 1
+        mt found = next._value()
+        while (left._value > 0 && _isBroken(found)) {
+          left._value -= 1
           sleep(wait)
-          next.value = start()
-          found = next.value()
+          next._value = start()
+          found = next._value()
         }
         found
       }
@@ -357,11 +336,11 @@ record Stream[out T](_start: () => () => _Next[T]) {
     Stream(() => {
       vl next = _Cell(start())
       vl isFirst = _Cell(true)
-      () => next.value() match {
-        case _Over(Some(e)) if isFirst.value =>
-          isFirst.value = false
-          next.value = f(e)._start()
-          next.value()
+      () => next._value() match {
+        case _Over(Some(e)) if isFirst._value =>
+          isFirst._value = false
+          next._value = f(e)._start()
+          next._value()
         case found => found
       }
     })
@@ -370,7 +349,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
   // Reading it
 
   // Calls 'f' with each element. The result says whether the stream ended without an error.
-  fn each(f: T => Unit): Result[Unit, Error] = {
+  fn foreach(f: T => Unit): Result[Unit, Error] = {
     vl next = _start()
     mt result: Result[Unit, Error]+ = None
     while (result.isEmpty) next() match {
@@ -381,7 +360,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     result.getOrElse(Ok(()))
   }
 
-  fn fold[B](start: B, f: (B, T) => B): Result[B, Error] = {
+  fn foldLeft[B](start: B, f: (B, T) => B): Result[B, Error] = {
     vl next = _start()
     mt value = start
     mt result: Result[B, Error]+ = None
@@ -402,11 +381,11 @@ record Stream[out T](_start: () => () => _Next[T]) {
       case _Over(None)    => result = Some(Ok(Vector(all)))
       case _Over(Some(e)) => result = Some(Err(e))
     }
-    result.getOrElse(Ok(Vector(_room[T](0))))
+    result.getOrElse(Ok(Vector[T]()))
   }
 
   // Reads no further than the first element.
-  fn first(): Result[T+, Error] = _start()() match {
+  fn headOption(): Result[T+, Error] = _start()() match {
     case _Item(x)       => Ok(Some(x))
     case _Over(None)    => Ok(None)
     case _Over(Some(e)) => Err(e)
@@ -426,11 +405,11 @@ record Stream[out T](_start: () => () => _Next[T]) {
     fn iterate[T](start: T, f: T => T): Stream[T] = Stream(() => {
       vl last = _Cell[T+](None)
       () => {
-        vl value = last.value match {
+        vl value = last._value match {
           case Some(x) => f(x)
           case None    => start
         }
-        last.value = Some(value)
+        last._value = Some(value)
         _Item(value)
       }
     })
@@ -442,10 +421,10 @@ record Stream[out T](_start: () => () => _Next[T]) {
       vl count = _Cell(-1L)
       vl due = _Cell(Duration.zero)
       () => {
-        if (count.value >= 0L) due.value = due.value + every
-        count.value += 1L
-        sleep(due.value - watch.elapsed)
-        _Item(count.value)
+        if (count._value >= 0L) due._value = due._value + every
+        count._value += 1L
+        sleep(due._value - watch.elapsed)
+        _Item(count._value)
       }
     })
   }
@@ -458,8 +437,6 @@ class Outlet[T](vl _channel: Channel[_Next[T]]) {
   // Ends the stream with an error. Nothing after it is read.
   fn fail(error: Error): Unit = _channel.send(_Over(Some(error)))
 }
-
-class _Cell[T](mt value: T)
 
 private fn _isBroken[T](found: _Next[T]): Bool = found match {
   case _Over(Some(_)) => true
@@ -475,11 +452,40 @@ private fn _nextItem[T](next: () => _Next[T], f: T => Bool): _Next[T] = {
   result.getOrElse(_Over(None))
 }
 
+// 'next' gives 'None' if nothing came in the time that it gets.
+private fn _groupsOf[T](size: Int, within: Duration+, next: Duration+ => _Next[T]+): () => _Next[Vector[T]] = {
+  vl last = _Cell[_Next[Vector[T]]+](None)
+  () => last._value match {
+    case Some(end) => end
+    case None =>
+      mt group = _room[T](0)
+      mt end: _Next[Vector[T]]+ = None
+      mt goesOn = true
+      mt watch = Stopwatch()
+      while (goesOn) {
+        vl limit = within match {
+          case Some(time) if group.size > 0 => Some(time - watch.elapsed)
+          case _                            => None
+        }
+        next(limit) match {
+          case Some(_Item(x)) =>
+            if (group.size == 0) watch = Stopwatch()
+            _push(group, x)
+          case Some(_Over(e)) => end = Some(_Over(e))
+          case None           => goesOn = false
+        }
+        if (group.size == size || !end.isEmpty) goesOn = false
+      }
+      last._value = end
+      if (group.size > 0) _Item(Vector(group)) else end.getOrElse(_Over(None))
+  }
+}
+
 fn _streamOf[T](values: Vector[T]): Stream[T] = Stream(() => {
   vl at = _Cell(0)
-  () => if (at.value < values.size) {
-    at.value += 1
-    _Item(values[at.value - 1])
+  () => if (at._value < values.size) {
+    at._value += 1
+    _Item(values[at._value - 1])
   } else _Over(None)
 })
 
@@ -566,32 +572,32 @@ private fn _linesIn(start: () => () => _Next[Bytes], most: Int): Stream[String] 
   () => {
     mt result: _Next[String]+ = None
     while (result.isEmpty) {
-      if (at.value < part.value.size) {
-        vl bytes = part.value
-        mt i = at.value
+      if (at._value < part._value.size) {
+        vl bytes = part._value
+        mt i = at._value
         while (i < bytes.size && _get(bytes, i) != 10.toByte) i += 1
-        mt all = line.value
-        line.value = _room[Byte](0)
-        for (k : at.value until i) _push(all, _get(bytes, k))
-        at.value = if (i < bytes.size) i + 1 else i
+        mt all = line._value
+        line._value = _room[Byte](0)
+        for (k : at._value until i) _push(all, _get(bytes, k))
+        at._value = if (i < bytes.size) i + 1 else i
         if (all.size > most) {
           result = Some(_Over(Some(StreamError("a line is longer than $most bytes"))))
-          end.value = result
+          end._value = result
         } else if (i < bytes.size) result = Some(_lineOf(all))
-        else line.value = all
-      } else end.value match {
+        else line._value = all
+      } else end._value match {
         case Some(e) => result = Some(e)
         case None => next() match {
           case _Item(more) =>
-            part.value = more._toArray
-            at.value = 0
+            part._value = more._toArray
+            at._value = 0
           case _Over(None) =>
-            end.value = Some(_Over(None))
-            if (line.value.size > 0) {
-              result = Some(_lineOf(line.value))
-              line.value = _room[Byte](0)
+            end._value = Some(_Over(None))
+            if (line._value.size > 0) {
+              result = Some(_lineOf(line._value))
+              line._value = _room[Byte](0)
             }
-          case _Over(e) => end.value = Some(_Over(e))
+          case _Over(e) => end._value = Some(_Over(e))
         }
       }
     }
@@ -612,47 +618,83 @@ private fn _lineOf(line: Array[Byte]): _Next[String] = {
 // than 'room' values waiting gets an error behind these, so that one slow reader
 // neither holds up the others nor fills the memory.
 class Topic[T](vl room: Int = 100) {
-  vl _state = Shared._create(_TopicState[T](MtVector(_room[Shared[_Reader[T]]](0))))
+  vl _state = Shared._create(_TopicState[T](_room[Shared[_Reader[T]]](0), _room[Array[Long]](0)))
 
   // Everything that is sent from the moment on when something starts to read it.
   fn stream: Stream[T] = {
     vl state = _state
     Stream(() => {
       vl reader = Shared._create(_Reader[T](_room[T](0)))
-      state.use { s => if (s.isClosed) reader.use { r => r.isOver = true } else s.readers.add(reader) }
-      () => _nextOf(reader)
+      vl token = _newSignal()
+      state.use { s => if (s.isClosed) reader.use { r => r.isOver = true } else s.add(reader, token) }
+      () => _nextOf(reader, token)
     })
   }
 
-  // Never waits.
+  // Doesn't wait for a reader to take it. Only one 'Future' at a time can put it to the
+  // readers, so others that send at the same time wait for that.
   fn send(value: T): Unit = {
     // Everyone can use it at once.
     _share(value)
     vl most = room
     vl isClosed = _state.use { s =>
-      mt i = 0
-      while (i < s.readers.size) if (s.readers[i].use { r => r._takes(value, most) }) i += 1 else s.readers.removeAt(i)
+      s.keep(reader => reader.use { r => r._takes(value, most) })
       s.isClosed
     }
     if (isClosed) _stop("this Topic is closed, so it takes no more values")
   }
 
-  // How many read it now. Someone who has stopped can still be counted for a while.
-  fn readers: Int = _state.use { s => s.readers.size }
+  // How many read it now
+  fn readers: Int = _state.use { s =>
+    s.keep(reader => true)
+    s.readers.size
+  }
 
   // Ends all of its streams, when they have given everything that was sent.
   fn close(): Unit = _state.use { s =>
     s.isClosed = true
-    for (reader : s.readers) reader.use { r =>
-      r.isOver = true
-      r._wake()
-    }
-    s.readers = MtVector(_room[Shared[_Reader[T]]](0))
+    s.keep(reader => {
+      reader.use { r =>
+        r.isOver = true
+        r._waiting._wake()
+      }
+      false
+    })
   }
 }
 
-class _TopicState[T](mt readers: MtVector[Shared[_Reader[T]]]) {
+// Each reader has one of the 'tokens'. Once only this refers to it, nobody reads that stream
+// any more: it was read to its end, or its reader stopped, failed or was cancelled. Then
+// the next call of the topic, whichever it is, forgets it with all that waits for it.
+class _TopicState[T](mt readers: Array[Shared[_Reader[T]]], mt tokens: Array[Array[Long]]) {
   mt isClosed = false
+
+  fn add(reader: Shared[_Reader[T]], token: Array[Long]): Unit = {
+    keep(old => true)
+    _push(readers, reader)
+    _push(tokens, token)
+  }
+
+  // Forgets those for which 'f' says no, too.
+  fn keep(f: Shared[_Reader[T]] => Bool): Unit = {
+    mt stays = _room[Bool](readers.size)
+    mt count = 0
+    for (i : 0 until readers.size) {
+      vl one = !_is_alone_at(tokens, i) && f(_get(readers, i))
+      _push(stays, one)
+      if (one) count += 1
+    }
+    if (count < readers.size) {
+      vl oldReaders = readers
+      vl oldTokens = tokens
+      readers = _room[Shared[_Reader[T]]](count)
+      tokens = _room[Array[Long]](count)
+      for (i : 0 until stays.size) if (_get(stays, i)) {
+        _push(readers, _get(oldReaders, i))
+        _push(tokens, _get(oldTokens, i))
+      }
+    }
+  }
 }
 
 // What waits for one reader: '_items' from '_at' on.
@@ -660,14 +702,7 @@ class _Reader[T](mt _items: Array[T]) {
   mt _at = 0
   mt isOver = false
   mt isLate = false
-  mt signal: Array[Long]+ = None
-
-  fn _wake(): Unit = signal match {
-    case Some(waiting) =>
-      signal = None
-      _future_finish(waiting)
-    case None => ()
-  }
+  vl _waiting = _Waiter()
 
   // Returns whether the reader goes on.
   fn _takes(value: T, most: Int): Bool = {
@@ -682,7 +717,7 @@ class _Reader[T](mt _items: Array[T]) {
       }
       _push(_items, value)
     }
-    _wake()
+    _waiting._wake()
     !isLate_
   }
 
@@ -698,17 +733,15 @@ class _Reader[T](mt _items: Array[T]) {
     } else if (isLate) Some(_Over(Some(StreamError("this reader was too slow for its Topic"))))
     else if (isOver) Some(_Over(None))
     else {
-      signal = Some(waits)
+      _waiting._signal = Some(waits)
       None
     }
 }
 
-private fn _nextOf[T](reader: Shared[_Reader[T]]): _Next[T] = {
+private fn _nextOf[T](reader: Shared[_Reader[T]], token: Array[Long]): _Next[T] = {
   mt result: _Next[T]+ = None
   while (result.isEmpty) {
-    // Something that can happen once.
-    vl signal = Array.fill(4, 0L)
-    _share(signal)
+    vl signal = _newSignal()
     result = reader.use { r => r._give(signal) }
     if (result.isEmpty && _future_wait(signal, -1L, 0) == 3) _stop("the program is stuck, because everything waits for something else")
   }

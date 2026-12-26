@@ -15,18 +15,18 @@ class BodySuite extends WorkerChecks, Certificates:
   private val routes =
     """|vl limits = HttpLimits(bodySize = 1000L, idle = 1.seconds)
        |fn routes(server: Server): Unit = {
-       |  server.post("/size") { (body: Stream[Bytes]) => body.fold(0, (n, b) => n + b.size).map(n => "$n").mapErr(e => HttpError(400, e.message)) }
+       |  server.post("/size") { (body: Stream[Bytes]) => body.foldLeft(0, (n, b) => n + b.size).map(n => "$n").mapErr(e => HttpError(400, e.message)) }
        |  server.post("/echo") { (body: Stream[Bytes]) => body }
-       |  server.post("/some") { (body: Stream[Bytes]) => "${body.first().map(b => b.isEmpty)}" }
+       |  server.post("/some") { (body: Stream[Bytes]) => "${body.headOption().map(b => b.isEmpty)}" }
        |  server.post("/none") { (body: Stream[Bytes]) => "none" }
        |  server.post("/twice") { (body: Stream[Bytes]) => "${body.toVector().isOk} ${body.toVector().mapErr(e => e.message)}" }
        |  server.post("/orders") { (orders: Stream[Order]) => orders.map(o => Order(o.id * 2, o.name)) }
-       |  server.post("/sum") { (orders: Stream[Order]) => orders.fold(0, (n, o) => n + o.id).map(n => "$n").mapErr(e => HttpError(400, e.message)) }
+       |  server.post("/sum") { (orders: Stream[Order]) => orders.foldLeft(0, (n, o) => n + o.id).map(n => "$n").mapErr(e => HttpError(400, e.message)) }
        |  server.get("/numbers") { (n: Int) => Stream.iterate(1, i => i + 1).take(n).map(i => Order(i, "o")) }
        |  server.get("/events") { () => Stream.iterate(1, i => i + 1).map(i => Event("$i", id = "$i")) }
        |  server.get("/refused") { () => Response.ofStream(Stream.iterate(long(60000).toBytes, b => b), "text/plain", 403) }
        |  server.get("/broken") { () => Stream("a".toBytes) + Stream.failed[Bytes](HttpError(500, "no")) }
-       |  server.post("/whole") { r => Response.ofText("${r.body.size} ${r.stream.fold(0, (n, b) => n + b.size)}") }
+       |  server.post("/whole") { r => Response.ofText("${r.body.size} ${r.stream.foldLeft(0, (n, b) => n + b.size)}") }
        |}""".stripMargin
 
   private def source(isSecure: Boolean): String = program(
@@ -45,14 +45,14 @@ class BodySuite extends WorkerChecks, Certificates:
         |print(c.send(Request("POST", "/twice", Headers(), "ab".toBytes)).map(r => r.text))
         |show(c.send(Request("POST", "/whole", Headers(), long(700).toBytes)))
         |show(c.send(Request.ofStream("POST", "/whole", large)).map(r => Response(r.status)))
-        |print(c.stream(Request.ofStream("POST", "/echo", large.take(900)))?.stream.fold(0, (n, b) => n + b.size))
+        |print(c.stream(Request.ofStream("POST", "/echo", large.take(900)))?.stream.foldLeft(0, (n, b) => n + b.size))
         |vl orders = Stream(Order(1, "a"), Order(2, "b"))
         |print(c.stream(Request.ofJsonStream("POST", "/orders", orders))?.jsonStream[Order]().toVector())
         |show(c.send(Request.ofJsonStream("POST", "/sum", orders)))
         |show(c.send(Request.ofStream("POST", "/sum", orders.map(o => "{\\n".toBytes), "application/jsonl")).map(r => Response(r.status)))
         |show(c.send(Request("POST", "/sum", Headers(), "{}".toBytes)).map(r => Response(r.status)))
         |print(c.send(Request.ofStream("POST", "/size", large.take(2) + Stream.failed[Bytes](HttpError(0, "no more")))).mapErr(e => e.message).map(r => 0))
-        |print(c.stream(Request("GET", "/numbers?n=20000"))?.jsonStream[Order]().fold(0, (n, o) => n + o.id))
+        |print(c.stream(Request("GET", "/numbers?n=20000"))?.jsonStream[Order]().foldLeft(0, (n, o) => n + o.id))
         |print(c.stream(Request("GET", "/events"))?.events.take(3).map(e => e.data + e.id).toVector())
         |print(c.stream(Request("GET", "/broken"))?.stream.toVector().isOk)
         |print(c.get("/broken").isOk)

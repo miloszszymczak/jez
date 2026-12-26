@@ -1,5 +1,6 @@
 // Groups numbers and strings one by one, in many small groups and a few large ones, and takes some out again.
 import jez.collections.MultiMap
+import measure.rounds
 
 fn round(): Int = {
   mt small = MultiMap[Int, Int]()
@@ -18,4 +19,4 @@ fn round(): Int = {
   sum
 }
 
-fn main(): Unit = for (_ : 0 until 40) print(round())
+fn main(): Unit = rounds(_ => round())

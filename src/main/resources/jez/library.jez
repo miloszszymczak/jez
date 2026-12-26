@@ -42,8 +42,8 @@ enum Option[out T] {
 
   fn nonEmpty: Bool = !isEmpty
 
-  // The compiler evaluates the argument of these three, and of 'getOrElse' on
-  // 'Result', only if there is no value. That is 'lazily' in 'Bodies.scala'.
+  // The compiler evaluates the argument of these three, and of 'getOrElse' and
+  // 'orElse' on 'Result', only if there is no value. That is 'lazily' in 'Bodies.scala'.
   fn getOrElse(other: T): T = this match {
     case Some(value) => value
     case None        => other
@@ -115,6 +115,11 @@ enum Result[out T, out E] {
     case Err(_)    => other
   }
 
+  fn orElse(other: Result[T, E]): Result[T, E] = this match {
+    case Ok(_)  => this
+    case Err(_) => other
+  }
+
   fn toOption: T+ = this match {
     case Ok(value) => Some(value)
     case Err(_)    => None
@@ -133,6 +138,27 @@ enum Result[out T, out E] {
   fn mapErr[F](f: E => F): Result[T, F] = this match {
     case Ok(value)  => Ok(value)
     case Err(error) => Err(f(error))
+  }
+
+  // These look at the value, and take an error for nothing.
+  fn foreach(f: T => Unit): Unit = this match {
+    case Ok(value) => f(value)
+    case Err(_)    => ()
+  }
+
+  fn exists(f: T => Bool): Bool = this match {
+    case Ok(value) => f(value)
+    case Err(_)    => false
+  }
+
+  fn forall(f: T => Bool): Bool = this match {
+    case Ok(value) => f(value)
+    case Err(_)    => true
+  }
+
+  fn contains(value: T): Bool = this match {
+    case Ok(found) => found == value
+    case Err(_)    => false
   }
 }
 
@@ -579,7 +605,7 @@ trait _Collection[out T] {
   fn lazy: Lazy[T] = {
     vl items = _toArray
     Lazy(() => {
-      vl count = _Count(0)
+      vl count = _Cell(0)
       () => if (count._value < items.size) {
         count._value += 1
         Some(_get(items, count._value - 1))
@@ -677,11 +703,23 @@ record Array[T]() extends _Collection[T], _Changeable {
   fn _expected: Int = size
   fn _toArray: Array[T] = this
   fn _fresh: Array[T] = _copy(this)
+  // A deferred reader can cross threads. Keep an unaliased snapshot.
+  fn lazy: Lazy[T] = _lazyOf(_owned(this))
   fn isEmpty: Bool = size == 0
   fn headOption: T+ = if (size == 0) None else Some(_get(this, 0))
   fn last: T = if (size == 0) _fail("'last' needs at least one element") else _get(this, size - 1)
   fn take(count: Int): Array[T] = _part(this, 0, count)
   fn _dropped(count: Int): Array[T] = _part(this, count, size)
+}
+
+// What collections with their own 'filter' and 'partition' are made from.
+fn _thoseThat[T](items: Array[T], f: T => Bool): Array[T] = for (x : items if f(x)) yield x
+
+fn _splitBy[T](items: Array[T], f: T => Bool): (Array[T], Array[T]) = {
+  mt fitting = _room[T](0)
+  mt others = _room[T](0)
+  for (x : items) if (f(x)) _push(fitting, x) else _push(others, x)
+  (fitting, others)
 }
 
 fn _copy[T](items: Array[T]): Array[T] = for (x : items) yield x
@@ -964,20 +1002,40 @@ fn _mergeRuns[T](from: Array[T], to: Array[T], width: Int, isBefore: (T, T) => B
 
 // Ranges
 
+// A nonempty range can span all 64 bits. The distance and the magnitude of
+// the step are unsigned. Check the quotient before adding the first element.
+// -1 means that the exact count cannot be used as an allocation hint.
+fn _rangeCount(start: Long, last: Long, step: Long): Int = {
+  vl distance = if (step > 0L) last - start else start - last
+  vl stride = if (step > 0L) step else 0L - step
+  vl jumps = _unsigned(distance) / _unsigned(stride)
+  if (jumps >= 2147483647) -1 else _convert[Int](jumps) + 1
+}
+
+fn _rangeSize(count: Int): Int = {
+  if (count < 0) _stop("this range has too many numbers for 'size', which is an Int")
+  count
+}
+
 record Range(_start: Int, _last: Int, _step: Int) extends _Collection[Int] {
-  fn size: Int = if (isEmpty) 0 else (_last - _start) / _step + 1
-  fn _expected: Int = size
+  fn _count: Int = if (isEmpty) 0 else _rangeCount(_start.toLong, _last.toLong, _step.toLong)
+  fn size: Int = _rangeSize(_count)
+  fn _expected: Int = {
+    vl count = _count
+    if (count < 0) 0 else count
+  }
   fn isEmpty: Bool = if (_step > 0) _start > _last else _start < _last
   fn [](index: Int): Int = _start + _position(index, size) * _step
 
   fn lazy: Lazy[Int] = {
     vl range = this
     Lazy(() => {
-      vl count = _Count(0)
-      vl size = range.size
-      () => if (count._value < size) {
-        count._value += 1
-        Some(range._start + (count._value - 1) * range._step)
+      vl next = _Next(range._start.toLong, !range.isEmpty)
+      () => if (next._isThere) {
+        vl result = next._value
+        next._value += range._step.toLong
+        next._isThere = if (range._step > 0) next._value <= range._last.toLong else next._value >= range._last.toLong
+        Some(result.toInt)
       } else None
     })
   }
@@ -986,19 +1044,12 @@ record Range(_start: Int, _last: Int, _step: Int) extends _Collection[Int] {
 // The same for 'Long', which 'for' only needs if the range has a name.
 record LongRange(_start: Long, _last: Long, _step: Long) extends _Collection[Long] {
   fn isEmpty: Bool = if (_step > 0L) _start > _last else _start < _last
-
-  // A Double is exact enough to tell whether an Int can hold the number.
-  fn _fitsInt: Bool = isEmpty || (_last.toDouble - _start.toDouble) / _step.toDouble < 2147483646.0
-
-  fn size: Int = {
-    if (!_fitsInt) _stop("this range has too many numbers for 'size', which is an Int")
-    _expected
+  fn _count: Int = if (isEmpty) 0 else _rangeCount(_start, _last, _step)
+  fn size: Int = _rangeSize(_count)
+  fn _expected: Int = {
+    vl count = _count
+    if (count < 0) 0 else count
   }
-
-  // Divides first, because the whole distance can be too big for a Long.
-  fn _expected: Int = if (isEmpty || !_fitsInt) 0 else (_last / _step - _start / _step + _rest(_last % _step - _start % _step)).toInt + 1
-
-  fn _rest(difference: Long): Long = if (_step > 0L) (if (difference < 0L) -1L else 0L) else if (difference > 0L) -1L else 0L
   fn [](index: Int): Long = _start + _position(index, size).toLong * _step
 
   // Adding a step never goes past the last number.
@@ -1095,7 +1146,7 @@ fn _listInFront[T](items: Array[T], rest: List[T]): List[T] = {
 fn _sameLists[T](first: List[T], second: List[T]): Bool = first match {
   case _Cons(a, others) =>
     second match {
-      case _Cons(b, rest) => if (a == b) _sameLists(others, rest) else false
+      case _Cons(b, rest) => if (_sameValue(a, b)) _sameLists(others, rest) else false
       case Nil            => false
     }
   case Nil => second.isEmpty
@@ -1132,7 +1183,7 @@ record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
     vl start = _start
     Lazy(() => {
       vl next = start()
-      vl count = _Count(0)
+      vl count = _Cell(0)
       vl current = _Part(_room[B](0))
       () => {
         mt goesOn = true
@@ -1155,7 +1206,7 @@ record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
     vl start = _start
     Lazy(() => {
       vl next = start()
-      vl left = _Count(count)
+      vl left = _Cell(count)
       () => if (left._value > 0) {
         left._value -= 1
         next()
@@ -1167,7 +1218,7 @@ record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
     vl start = _start
     Lazy(() => {
       vl next = start()
-      vl left = _Count(count)
+      vl left = _Cell(count)
       () => {
         while (left._value > 0) left._value = if (next().isEmpty) 0 else left._value - 1
         next()
@@ -1179,7 +1230,7 @@ record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
     vl start = _start
     Lazy(() => {
       vl next = start()
-      vl left = _Count(1)
+      vl left = _Cell(1)
       () => if (left._value == 0) None else next() match {
         case Some(x) =>
           if (f(x)) Some(x)
@@ -1196,7 +1247,7 @@ record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
     vl start = _start
     Lazy(() => {
       vl next = start()
-      vl left = _Count(1)
+      vl left = _Cell(1)
       () => if (left._value == 0) next() else {
         left._value = 0
         _nextWith(next, x => !f(x))
@@ -1208,7 +1259,7 @@ record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
     vl start = _start
     Lazy(() => {
       vl next = start()
-      vl count = _Count(0)
+      vl count = _Cell(0)
       () => next() match {
         case Some(x) => {
           count._value += 1
@@ -1245,7 +1296,7 @@ record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
       vl last = _Outcome(_room[T](1))
       () => {
         vl value = if (last._results.size == 0) start else f(_get(last._results, 0))
-        last._results = _arrayWith(value)
+        last._results = _only(value)
         Some(value)
       }
     })
@@ -1255,10 +1306,10 @@ record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
 
     // Goes from state to state until there is none. Each time, 'f' gives an element and the next state.
     fn unfold[S, T](start: S, f: S => (T, S)+): Lazy[T] = Lazy(() => {
-      vl state = _Outcome(_arrayWith(start))
+      vl state = _Outcome(_only(start))
       () => if (state._results.size == 0) None else f(_get(state._results, 0)) match {
         case Some(found) => {
-          state._results = _arrayWith(found[1])
+          state._results = _only(found[1])
           Some(found[0])
         }
         case None => {
@@ -1270,7 +1321,7 @@ record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
   }
 }
 
-fn _arrayWith[T](value: T): Array[T] = Array.fill(1, value)
+fn _only[T](value: T): Array[T] = Array.fill(1, value)
 
 fn _lazyOf[T](items: Array[T]): Lazy[T] = Vector(items).lazy
 fn _started[T](values: Lazy[T]): () => T+ = values._start()
@@ -1288,7 +1339,7 @@ fn _nextWith[T](next: () => T+, f: T => Bool): T+ = {
 
 // Vectors. Elements are added in place if nothing else refers to the vector.
 
-record Vector[out T](_items: Array[T]) extends _Collection[T] {
+record Vector[out T](_items: Array[T] = _room[T](0)) extends _Collection[T] {
   fn size: Int = _items.size
   fn _expected: Int = _items.size
   fn _toArray: Array[T] = _items
@@ -1324,7 +1375,7 @@ record Vector[out T](_items: Array[T]) extends _Collection[T] {
 // The same array if nothing else refers to it, or else a copy.
 fn _owned[T](items: Array[T]): Array[T] = if (_isOnly(items)) items else _roomyCopy(items)
 
-class MtVector[T](mt _items: Array[T]) extends _Collection[T], _Changeable {
+class MtVector[T](mt _items: Array[T] = _room[T](0)) extends _Collection[T], _Changeable {
   fn size: Int = _items.size
   fn _expected: Int = _items.size
   fn _toArray: Array[T] = _items
@@ -1624,8 +1675,6 @@ class MtPriorityQueue[T](
   fn head: T = if (_size == 0) _fail("'head' needs at least one element") else _next
   fn headOption: T+ = if (_size == 0) None else Some(_next)
   fn removeHead(): T = if (_size == 0) _fail("'removeHead' needs at least one element") else _takeNext
-  fn dequeue(): T = if (_size == 0) _fail("'dequeue' needs at least one element") else _takeNext
-  fn pop(): T = if (_size == 0) _fail("'pop' needs at least one element") else _takeNext
   fn removeHeadOption(): T+ = if (_size == 0) None else Some(_takeNext)
 
   fn clear(): Unit = {
@@ -1718,7 +1767,7 @@ class _Table[K, V](mt _groups: Array[Long], mt _keys: Array[K], mt _values: Arra
       mt fitting = _matches(groups, group * 11, part)
       while (fitting != 0) {
         vl slot = group * 16 + _zeros(fitting)
-        if (_get(keys, _entryAt(groups, slot)) == key) {
+        if (_sameValue(_get(keys, _entryAt(groups, slot)), key)) {
           result = slot
           fitting = 0
         }
@@ -1906,7 +1955,7 @@ fn _sameTables[K, V](first: _Table[K, V], second: _Table[K, V]): Bool = {
   mt index = 0
   while (result && index < first._keys.size) {
     vl other = second._find(_get(first._keys, index))
-    result = other >= 0 && _get(first._values, index) == _get(second._values, other)
+    result = other >= 0 && _sameValue(_get(first._values, index), _get(second._values, other))
     index += 1
   }
   result
@@ -1928,14 +1977,20 @@ fn _hashOf[K, V](table: _Table[K, V]): Int = {
   result
 }
 
-fn _writeEntries[K, V](table: _Table[K, V], name: String): Unit = {
+fn _writeEntries[K, V](table: _Table[K, V], name: String): Unit =
+  _writeEach(name, table._keys.size, " -> ", i => _get(table._keys, i), i => _get(table._values, i))
+
+fn _writePairs[K, V](pairs: Array[(K, V)], name: String, between: String = " -> "): Unit =
+  _writeEach(name, pairs.size, between, i => _get(pairs, i)[0], i => _get(pairs, i)[1])
+
+fn _writeEach[K, V](name: String, count: Int, between: String, key: Int => K, value: Int => V): Unit = {
   printch(name)
   printch('(')
-  for (i : 0 until table._keys.size) {
+  for (i : 0 until count) {
     if (i > 0) printch(", ")
-    printch(_get(table._keys, i))
-    printch(" -> ")
-    printch(_get(table._values, i))
+    printch(key(i))
+    printch(between)
+    printch(value(i))
   }
   printch(')')
 }
@@ -1958,7 +2013,7 @@ fn _keysOf[T](items: Array[T]): _Table[T, Unit] = {
 fn _setOf[T](items: Array[T]): Set[T] = Set(_keysOf(items))
 fn _mtSetOf[T](items: Array[T]): MtSet[T] = MtSet(_keysOf(items))
 
-record Map[K, out V](_table: _Table[K, V]) extends _Collection[(K, V)], _Keyed[K], _Unordered {
+record Map[K, out V](_table: _Table[K, V] = _newTable[K, V](0)) extends _Collection[(K, V)], _Keyed[K], _Unordered {
   fn size: Int = _table._keys.size
   fn _expected: Int = size
   fn isEmpty: Bool = size == 0
@@ -1983,7 +2038,7 @@ record Map[K, out V](_table: _Table[K, V]) extends _Collection[(K, V)], _Keyed[K
   }
 }
 
-record MtMap[K, V](_table: _Table[K, V]) extends _Collection[(K, V)], _Keyed[K], _Changeable, _Unordered {
+record MtMap[K, V](_table: _Table[K, V] = _newTable[K, V](0)) extends _Collection[(K, V)], _Keyed[K], _Changeable, _Unordered {
   fn size: Int = _table._keys.size
   fn _expected: Int = size
   fn isEmpty: Bool = size == 0
@@ -2023,7 +2078,7 @@ fn _commonKeys[T](table: _Table[T, Unit], items: Array[T]): _Table[T, Unit] = {
   result
 }
 
-record Set[T](_table: _Table[T, Unit]) extends _Collection[T], _Keyed[T], _Unordered {
+record Set[T](_table: _Table[T, Unit] = _newTable[T, Unit](0)) extends _Collection[T], _Keyed[T], _Unordered {
   fn size: Int = _table._keys.size
   fn _expected: Int = size
   fn _toArray: Array[T] = _table._keys
@@ -2068,7 +2123,7 @@ record Set[T](_table: _Table[T, Unit]) extends _Collection[T], _Keyed[T], _Unord
   }
 }
 
-record MtSet[T](_table: _Table[T, Unit]) extends _Collection[T], _Keyed[T], _Changeable, _Unordered {
+record MtSet[T](_table: _Table[T, Unit] = _newTable[T, Unit](0)) extends _Collection[T], _Keyed[T], _Changeable, _Unordered {
   fn size: Int = _table._keys.size
   fn _expected: Int = size
   fn _toArray: Array[T] = _table._keys
@@ -2475,6 +2530,25 @@ fn _entriesOf[K, V, T](tree: _Tree[K, V], start: Int, end: Int, make: (K, V) => 
   result
 }
 
+fn _sameMaps[K, V](left: SortedMap[K, V], right: SortedMap[K, V]): Bool = _sameTrees(left._tree, right._tree)
+fn _sameSets[T](left: SortedSet[T], right: SortedSet[T]): Bool = _sameTrees(left._tree, right._tree)
+
+fn _pairsOf[K, V](tree: _Tree[K, V], start: Int, end: Int): Array[(K, V)] = _entriesOf(tree, start, end, (key, value) => (key, value))
+
+// Two trees with the same content can have different nodes, so this compares entries. If they differ, that is often at the start.
+fn _sameTrees[K, V](left: _Tree[K, V], right: _Tree[K, V]): Bool = {
+  mt isSame = left._size == right._size
+  mt start = 0
+  mt count = 16
+  while (isSame && start < left._size) {
+    vl end = if (left._size - start < count) left._size else start + count
+    isSame = _pairsOf(left, start, end) == _pairsOf(right, start, end)
+    start = end
+    count = left._size
+  }
+  isSame
+}
+
 fn _partOfTree[K, V](tree: _Tree[K, V], start: Int, end: Int): _Tree[K, V] =
   if (start <= 0 && end >= tree._size) tree
   else _treeOf(_entriesOf(tree, start, end, (key, _) => key), _entriesOf(tree, start, end, (_, value) => value))
@@ -2592,31 +2666,14 @@ record SortedMap[K, out V](_tree: _Tree[K, V]) extends _Collection[(K, V)], _Sor
     result
   }
 
-  fn filter(f: ((K, V)) => Bool): SortedMap[K, V] = {
-    vl pairs = for (pair : _fresh if f(pair)) yield pair
-    _sortedMapOf(pairs)
-  }
+  fn filter(f: ((K, V)) => Bool): SortedMap[K, V] = _sortedMapOf(_thoseThat(_fresh, f))
 
   fn partition(f: ((K, V)) => Bool): (SortedMap[K, V], SortedMap[K, V]) = {
-    mt fitting = _room[(K, V)](0)
-    mt others = _room[(K, V)](0)
-    for (pair : this) if (f(pair)) _push(fitting, pair) else _push(others, pair)
+    vl (fitting, others) = _splitBy(_fresh, f)
     (_sortedMapOf(fitting), _sortedMapOf(others))
   }
 
-  fn _write(name: String): Unit = {
-    printch(name)
-    printch('(')
-    mt isFirst = true
-    for ((key, value) : this) {
-      if (isFirst) isFirst = false
-      else printch(", ")
-      printch(key)
-      printch(" -> ")
-      printch(value)
-    }
-    printch(')')
-  }
+  fn _write(name: String): Unit = _writePairs(_fresh, name)
 }
 
 record SortedSet[T](_tree: _Tree[T, Unit]) extends _Collection[T], _Sorted[T] {
@@ -2690,15 +2747,10 @@ record SortedSet[T](_tree: _Tree[T, Unit]) extends _Collection[T], _Sorted[T] {
     result
   }
 
-  fn filter(f: T => Bool): SortedSet[T] = {
-    vl fitting = for (x : _fresh if f(x)) yield x
-    _sortedSetOf(fitting)
-  }
+  fn filter(f: T => Bool): SortedSet[T] = _sortedSetOf(_thoseThat(_fresh, f))
 
   fn partition(f: T => Bool): (SortedSet[T], SortedSet[T]) = {
-    mt fitting = _room[T](0)
-    mt others = _room[T](0)
-    for (x : this) if (f(x)) _push(fitting, x) else _push(others, x)
+    vl (fitting, others) = _splitBy(_fresh, f)
     (_sortedSetOf(fitting), _sortedSetOf(others))
   }
 }
@@ -2868,19 +2920,19 @@ fn _exactChecked(isRight: Bool): Decimal = {
   _exactResult()
 }
 
-fn _decimal_high(): Long = _native
-fn _decimal_low(): Long = _native
-fn _decimal_scale(): Int = _native
-fn _decimal_add(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Bool = _native
-fn _decimal_multiply(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Bool = _native
-fn _decimal_divide(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Bool = _native
-fn _decimal_divide_to(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int, to: Int, rounding: Int): Bool = _native
-fn _decimal_rest(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Unit = _native
-fn _decimal_compare(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Int = _native
-fn _decimal_round(high: Long, low: Long, scale: Int, to: Int, rounding: Int): Bool = _native
-fn _decimal_trim(high: Long, low: Long, scale: Int): Unit = _native
-fn _decimal_text(high: Long, low: Long, scale: Int): String = _native
-fn _decimal_read(text: String): Int = _native
+fn _decimal_high(): Long = _native("local")
+fn _decimal_low(): Long = _native("local")
+fn _decimal_scale(): Int = _native("local")
+fn _decimal_add(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Bool = _native("local")
+fn _decimal_multiply(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Bool = _native("local")
+fn _decimal_divide(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Bool = _native("local")
+fn _decimal_divide_to(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int, to: Int, rounding: Int): Bool = _native("local")
+fn _decimal_rest(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Unit = _native("local")
+fn _decimal_compare(high: Long, low: Long, scale: Int, otherHigh: Long, otherLow: Long, otherScale: Int): Int = _native("local")
+fn _decimal_round(high: Long, low: Long, scale: Int, to: Int, rounding: Int): Bool = _native("local")
+fn _decimal_trim(high: Long, low: Long, scale: Int): Unit = _native("local")
+fn _decimal_text(high: Long, low: Long, scale: Int): String = _native("local")
+fn _decimal_read(text: String): Int = _native("local")
 
 // Methods of basic types
 
@@ -3017,38 +3069,39 @@ fn _fullBytes(size: Int): Array[Byte] = {
 
 // Written in C, in 'bytes.c'.
 
-fn _bytes_from_text(text: String, to: Array[Byte]): Unit = _native
-fn _bytes_are_text(from: Array[Byte]): Bool = _native
-fn _bytes_text(from: Array[Byte]): String = _native
-fn _bytes_hex(from: Array[Byte]): String = _native
-fn _bytes_from_hex(text: String, to: Array[Byte]): Bool = _native
-fn _bytes_base64(from: Array[Byte], isForUrl: Bool): String = _native
-fn _bytes_from_base64(text: String, to: Array[Byte]): Int = _native
+fn _bytes_from_text(text: String, to: Array[Byte]): Unit = _native("local", "runs")
+fn _bytes_are_text(from: Array[Byte]): Bool = _native("local", "runs")
+fn _bytes_text(from: Array[Byte]): String = _native("local", "runs")
+fn _bytes_hex(from: Array[Byte]): String = _native("local", "runs")
+fn _bytes_from_hex(text: String, to: Array[Byte]): Bool = _native("local", "runs")
+fn _bytes_copy(from: Array[Byte], start: Int, end: Int, to: Array[Byte], at: Int): Unit = _native("local", "runs")
+fn _bytes_base64(from: Array[Byte], isForUrl: Bool): String = _native("local", "runs")
+fn _bytes_from_base64(text: String, to: Array[Byte]): Int = _native("local", "runs")
 
 // Written in C, in 'runtime.c'. Positions in strings are in bytes.
 
-fn _text_upper(text: String): String = _native
-fn _text_lower(text: String): String = _native
-fn _text_trim(text: String): String = _native
-fn _text_find(text: String, part: String, start: Int): Int = _native
-fn _text_starts(text: String, part: String): Bool = _native
-fn _text_ends(text: String, part: String): Bool = _native
-fn _text_characters(text: String, end: Int): Int = _native
-fn _text_bytes(text: String): Int = _native
-fn _text_cut(text: String, start: Int, end: Int): String = _native
-fn _text_part(text: String, start: Int, end: Int): String = _native  // in characters
-fn _text_replace(text: String, old: String, by: String): String = _native
-fn _text_start(text: String, from: Int): Long = _native
-fn _text_shared(first: String, second: String, limit: Int): Int = _native
-fn _text_is_whole(text: String, bits: Int): Bool = _native
-fn _text_to_whole(text: String): Long = _native
-fn _text_is_decimal(text: String): Bool = _native
-fn _text_to_decimal(text: String): Double = _native
-fn _character_is_digit(character: Char): Bool = _native
-fn _character_is_letter(character: Char): Bool = _native
-fn _character_is_space(character: Char): Bool = _native
-fn _character_upper(character: Char): Char = _native
-fn _character_lower(character: Char): Char = _native
+fn _text_upper(text: String): String = _native("local", "runs")
+fn _text_lower(text: String): String = _native("local", "runs")
+fn _text_trim(text: String): String = _native("local", "runs")
+fn _text_find(text: String, part: String, start: Int): Int = _native("local", "runs")
+fn _text_starts(text: String, part: String): Bool = _native("local", "runs")
+fn _text_ends(text: String, part: String): Bool = _native("local", "runs")
+fn _text_characters(text: String, end: Int): Int = _native("local", "runs")
+fn _text_bytes(text: String): Int = _native("local", "runs")
+fn _text_cut(text: String, start: Int, end: Int): String = _native("local", "runs")
+fn _text_part(text: String, start: Int, end: Int): String = _native("local", "runs")  // in characters
+fn _text_replace(text: String, old: String, by: String): String = _native("local", "runs")
+fn _text_start(text: String, from: Int): Long = _native("local", "runs")
+fn _text_shared(first: String, second: String, limit: Int): Int = _native("local", "runs")
+fn _text_is_whole(text: String, bits: Int): Bool = _native("local", "runs")
+fn _text_to_whole(text: String): Long = _native("local", "runs")
+fn _text_is_decimal(text: String): Bool = _native("local", "runs")
+fn _text_to_decimal(text: String): Double = _native("local", "runs")
+fn _character_is_digit(character: Char): Bool = _native("local", "runs")
+fn _character_is_letter(character: Char): Bool = _native("local", "runs")
+fn _character_is_space(character: Char): Bool = _native("local", "runs")
+fn _character_upper(character: Char): Char = _native("local", "runs")
+fn _character_lower(character: Char): Char = _native("local", "runs")
 
 // Datasets
 
@@ -3149,7 +3202,7 @@ class Dataset[T](vl _source: () => _Source[T]) extends _Collection[T] {
 
   fn size: Int = {
     mt result = 0
-    for (part : _perPart(_source(), () => _Count(0), (count, batch) => count._value += batch._size)) result += part._value
+    for (part : _perPart(_source(), () => _Cell(0), (count, batch) => count._value += batch._size)) result += part._value
     result
   }
 
@@ -3169,7 +3222,7 @@ class Dataset[T](vl _source: () => _Source[T]) extends _Collection[T] {
     Dataset(() => {
       vl from = source()
       _Source(if (count > 0) 1 else 0, from._isSafe, (block, next) => {
-        vl left = _Count(count)
+        vl left = _Cell(count)
         from._each(batch => {
           vl size = if (batch._size < left._value) batch._size else left._value
           left._value -= size
@@ -3253,7 +3306,7 @@ class ChunkedDataset[T](vl _run: (Dataset[T] => Bool) => String) {
   fn take(count: Int): ChunkedDataset[T] = {
     vl run = _run
     ChunkedDataset(next => {
-      vl left = _Count(count)
+      vl left = _Cell(count)
       if (count <= 0) ""
       else run(chunk => {
         // All threads help with many rows. Few of them often need only the first blocks.
@@ -3295,7 +3348,8 @@ fn _perPart[T, A](source: _Source[T], make: () => A, add: (A, _Batch[T]) => Unit
   )
 }
 
-class _Count(mt _value: Int)
+// A value that several functions change.
+class _Cell[T](mt _value: T)
 
 fn _pass[T](batch: _Batch[T], next: _Batch[T] => Bool): Bool = if (batch._size == 0) true else next(batch)
 
@@ -3416,7 +3470,7 @@ fn _together[T](parts: Array[_Gathered[T]]): _Gathered[T] =
     }
     vl starts = starting
     vl columns = _columns[T](size)
-    _inParallel(parts.size, _canShare[T]() && size > 100000, 100000L, false, () => _Count(0), (_, start, end) =>
+    _inParallel(parts.size, _canShare[T]() && size > 100000, 100000L, false, () => _Cell(0), (_, start, end) =>
       for (i : start until end) {
         vl part = _get(parts, i)
         _moveRows(part._columns, 0, part._size, columns, _get(starts, i))
@@ -3474,7 +3528,7 @@ fn _sortedRows[T, K](all: _Chosen[T], key: (_Columns[T], Int) => K, isBefore: (K
   vl pairs = _room[(K, Int)](size)
   // While it is still empty, because its elements are not set at first. So each of them needs this too.
   if (hasThreads) _share(pairs)
-  vl making = _inParallel(_blocksFor(size), hasThreads, 100000L, false, () => _Count(0), (into, start, end) =>
+  vl making = _inParallel(_blocksFor(size), hasThreads, 100000L, false, () => _Cell(0), (into, start, end) =>
     for (i : start * 1024 until (if (size - start * 1024 < (end - start) * 1024) size else end * 1024)) {
       vl row = _get(rows, i)
       vl pair = (key(columns, row), row)
@@ -3559,7 +3613,7 @@ fn _sortWithThreads[T](items: Array[T], isBefore: (T, T) => Bool, sort: Array[T]
   while (runs < threads) runs *= 2
   mt width = (size - 1) / runs + 1
   vl first = width
-  vl sorting = _inParallel(runs, true, -1L, false, () => _Count(0), (into, start, end) =>
+  vl sorting = _inParallel(runs, true, -1L, false, () => _Cell(0), (into, start, end) =>
     for (run : start until end) _sortPart(items, run * first, if (size - run * first < first) size else (run + 1) * first, sort)
   )
   vl other = _room[T](size)
@@ -3592,7 +3646,7 @@ fn _mergeWithThreads[T](from: Array[T], to: Array[T], width: Int, isBefore: (T, 
   vl size = from.size
   vl pairs = if (width > size / 2) 1 else (size - 1) / (width * 2) + 1
   vl pieces = (threads * 2 - 1) / pairs + 1
-  vl merging = _inParallel(pairs * pieces, true, -1L, false, () => _Count(0), (into, first, last) =>
+  vl merging = _inParallel(pairs * pieces, true, -1L, false, () => _Cell(0), (into, first, last) =>
     for (piece : first until last) {
       vl start = piece / pieces * width * 2
       vl middle = if (size - start < width) size else start + width
@@ -3658,7 +3712,7 @@ fn _readFiles[T](
   if (count < 0) "a file for '$path' has a name that is not a text in UTF-8"
   else if (count == 0) "no file fits '$path'"
   else {
-    vl goesOn = _Count(1)
+    vl goesOn = _Cell(1)
     mt error = ""
     mt i = 0
     while (error.isEmpty && goesOn._value == 1 && i < count) {
@@ -3680,7 +3734,7 @@ fn _readFile[T](
   start: (String, _FileGroup) => _FileStart,
   read: (_FileGroup, Int, Int, _FileStart, _FilePart[T]) => Unit,
   next: Array[_Gathered[T]] => Bool,
-  isWanted: _Count
+  isWanted: _Cell[Int]
 ): String = {
   vl state = Array.fill(5, 0L)
   vl problem = _file_open(path, inChunks, state)
@@ -4113,25 +4167,25 @@ fn _csv_next(reader: Array[Byte]): Int = _native
 fn _csv_line(reader: Array[Byte]): Long = _native
 fn _csv_next_line(reader: Array[Byte]): Long = _native
 fn _csv_position(reader: Array[Byte], bytes: Array[Byte]): Int = _native
-fn _csv_field_failed(reader: Array[Byte]): Int = _native
-fn _csv_field_fail(reader: Array[Byte], field: Int): Unit = _native
-fn _csv_field_is_null(reader: Array[Byte], field: Int): Bool = _native
-fn _csv_field_text(reader: Array[Byte], field: Int): String = _native
-fn _csv_field_whole(reader: Array[Byte], field: Int, bits: Int): Long = _native
-fn _csv_field_decimal(reader: Array[Byte], field: Int): Double = _native
-fn _csv_field_single(reader: Array[Byte], field: Int): Float = _native
-fn _csv_field_boolean(reader: Array[Byte], field: Int): Bool = _native
-fn _csv_field_character(reader: Array[Byte], field: Int): Char = _native
+fn _csv_field_failed(reader: Array[Byte]): Int = _native("local")
+fn _csv_field_fail(reader: Array[Byte], field: Int): Unit = _native("local")
+fn _csv_field_is_null(reader: Array[Byte], field: Int): Bool = _native("local")
+fn _csv_field_text(reader: Array[Byte], field: Int): String = _native("local")
+fn _csv_field_whole(reader: Array[Byte], field: Int, bits: Int): Long = _native("local")
+fn _csv_field_decimal(reader: Array[Byte], field: Int): Double = _native("local")
+fn _csv_field_single(reader: Array[Byte], field: Int): Float = _native("local")
+fn _csv_field_boolean(reader: Array[Byte], field: Int): Bool = _native("local")
+fn _csv_field_character(reader: Array[Byte], field: Int): Char = _native("local")
 fn _csv_writer_size(): Int = _native
-fn _csv_put_start(writer: Array[Byte], delimiter: String, nullValue: String): Unit = _native
-fn _csv_put_done(): String = _native
-fn _csv_put_text(writer: Array[Byte], value: String, canMiss: Bool): Unit = _native
-fn _csv_put_whole(writer: Array[Byte], value: Long): Unit = _native
-fn _csv_put_decimal(writer: Array[Byte], value: Double): Unit = _native
-fn _csv_put_single(writer: Array[Byte], value: Float): Unit = _native
-fn _csv_put_boolean(writer: Array[Byte], value: Bool): Unit = _native
-fn _csv_put_null(writer: Array[Byte]): Unit = _native
-fn _csv_put_row(writer: Array[Byte]): Unit = _native
+fn _csv_put_start(writer: Array[Byte], delimiter: String, nullValue: String): Unit = _native("local")
+fn _csv_put_done(): String = _native("local")
+fn _csv_put_text(writer: Array[Byte], value: String, canMiss: Bool): Unit = _native("local")
+fn _csv_put_whole(writer: Array[Byte], value: Long): Unit = _native("local")
+fn _csv_put_decimal(writer: Array[Byte], value: Double): Unit = _native("local")
+fn _csv_put_single(writer: Array[Byte], value: Float): Unit = _native("local")
+fn _csv_put_boolean(writer: Array[Byte], value: Bool): Unit = _native("local")
+fn _csv_put_null(writer: Array[Byte]): Unit = _native("local")
+fn _csv_put_row(writer: Array[Byte]): Unit = _native("local")
 fn _starts_with_zero(text: String): Bool = _native
 fn _file_open(path: String, inParts: Bool, state: Array[Long]): String = _native
 fn _file_match(path: String, state: Array[Long]): Int = _native
@@ -4354,7 +4408,7 @@ fn _groupsWithThreads[K, T, A, R](
   // While it is still empty, because its rows are not set at first.
   _share(results)
   _resizeColumns(results, size)
-  vl finishing = _inParallel(batches.size, true, 100000L, false, () => _Count(0), (into, start, end) =>
+  vl finishing = _inParallel(batches.size, true, 100000L, false, () => _Cell(0), (into, start, end) =>
     for (b : start until end) if (_get(places, b) < _get(places, b + 1)) _get(batches, b)._finish(results, _get(places, b), parts, finish)
   )
   _Gathered(results, size, size)
@@ -4385,7 +4439,7 @@ class _ChunkedGroups[K, T](_run: (Dataset[T] => Bool) => String, _isSafe: Bool, 
         _set(places, i, _get(rows, 0))
         _set(rows, 0, _get(rows, 0) + _get(batches, i)._keys.size.toLong)
       }
-      _inParallel(count, isSafe, -1L, false, () => _Count(0), (into, start, end) =>
+      _inParallel(count, isSafe, -1L, false, () => _Cell(0), (into, start, end) =>
         for (part : start until end) _get(all, part)._add(part, batches, places, first, update)
       )
       true
@@ -4756,7 +4810,7 @@ fn _windowAggregate[T, A, R](
 // Shows a question and reads a line, which is 'None' when the input has ended.
 fn input(question: String = ""): String+ = if (_input_read(question)) Some(_input_text()) else None
 
-fn _input_read(question: String): Bool = _native
+fn _input_read(question: String): Bool = _native("waits")
 fn _input_text(): String = _native
 
 fn _arguments: Array[String] = {
@@ -4854,9 +4908,24 @@ fn _newSignal(): Array[Long] = {
   signal
 }
 
-fn _future_start(task: _Task, state: Array[Long]): Unit = _native
-fn _future_wait(state: Array[Long], seconds: Long, nanoseconds: Int): Int = _native
-fn _future_check(): Unit = _native
+// Who waits for something, if anyone does.
+class _Waiter {
+  mt _signal: Array[Long]+ = None
+
+  fn _wake(): Unit = _signal match {
+    case Some(signal) =>
+      _signal = None
+      _future_finish(signal)
+    case None => ()
+  }
+}
+
+fn _future_start(task: _Task, state: Array[Long]): Unit = _native("starts")
+fn _future_wait(state: Array[Long], seconds: Long, nanoseconds: Int): Int = _native("waits")
+fn _future_check(): Unit = _native("waits")
+// Whether only one place refers to it, or only the array to this element. Then whoever else had it is gone.
+fn _is_alone(state: Array[Long]): Bool = _native
+fn _is_alone_at(all: Array[Array[Long]], index: Int): Bool = _native
 fn _future_finish(state: Array[Long]): Unit = _native
 fn _future_cancel(state: Array[Long]): Unit = _native
 
@@ -4954,7 +5023,7 @@ class _Values[T](mt _items: Array[T+]) {
 }
 
 fn _channel_make(state: Array[Long], size: Int): Unit = _native
-fn _channel_wait(state: Array[Long], sends: Bool): Bool = _native
+fn _channel_wait(state: Array[Long], sends: Bool): Bool = _native("waits")
 fn _channel_begin(state: Array[Long], sends: Bool): Int = _native
 fn _channel_end(state: Array[Long], sends: Bool): Unit = _native
 fn _channel_close(state: Array[Long]): Unit = _native
@@ -5071,6 +5140,6 @@ fn _parallel_clock(): Long = _native
 fn _parallel_threads(): Int = _native
 fn _parallel_next(counts: Array[Long]): Int = _native
 fn _parallel_end(counts: Array[Long]): Int = _native
-fn _parallel_start(task: _Task, state: Array[Long]): Unit = _native
-fn _parallel_check(): Unit = _native
-fn _parallel_wait(state: Array[Long], canWait: Bool): Int = _native
+fn _parallel_start(task: _Task, state: Array[Long]): Unit = _native("starts")
+fn _parallel_check(): Unit = _native("waits for parts")
+fn _parallel_wait(state: Array[Long], canWait: Bool): Int = _native("waits for parts")

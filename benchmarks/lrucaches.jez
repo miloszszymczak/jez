@@ -1,5 +1,6 @@
 // Reads, updates and replaces entries in a cache of recent values.
 import jez.collections.MtLruCache
+import measure.rounds
 
 fn round(seed: Int): Long = {
   vl cache = MtLruCache[Int, Int](1024)
@@ -16,4 +17,4 @@ fn round(seed: Int): Long = {
   sum
 }
 
-fn main(): Unit = for (i : 0 until 40) print(round(i))
+fn main(): Unit = rounds(i => round(i))

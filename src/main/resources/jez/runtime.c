@@ -873,13 +873,6 @@ int32_t jez_text_hash(const Text *text) { return (int32_t)hash_bytes(text->bytes
 // The same in each run and on every system.
 int64_t jez_text_long_hash(const Text *text) { return (int64_t)hash_bytes(text->bytes, (uint64_t)text->length, 0); }
 
-int32_t jez_decimal_hash(double value) {
-  if (value == 0) return 0; // also for -0.0, which is equal to 0.0
-  uint64_t bits;
-  memcpy(&bits, &value, sizeof bits);
-  return (int32_t)mixed(bits ^ hash_secret[0], hash_secret[1]);
-}
-
 // The functions that jez's library calls. Positions are in bytes, except where it says something else.
 
 _Noreturn void jez_stop_with(const Text *place, const Text *message) {
@@ -930,15 +923,45 @@ Text *jez_text_part(const Text *text, int32_t start, int32_t end) {
 }
 
 // Returns -1 if the part isn't there. An empty part is everywhere.
+// Looks from 'from' to 'end' without ever going back in the text, as Knuth, Morris and Pratt do.
+static const char *find_steadily(const char *from, const char *end, const char *part, int32_t length) {
+  // How much of the part's start is still right if the character behind the first `i` of them is wrong.
+  int32_t *shorter = malloc((size_t)length * sizeof *shorter);
+  if (shorter == NULL) out_of_memory();
+  shorter[0] = 0;
+  for (int32_t i = 1, right = 0; i < length; i++) {
+    while (right > 0 && part[i] != part[right]) right = shorter[right - 1];
+    if (part[i] == part[right]) right++;
+    shorter[i] = right;
+  }
+  const char *found = NULL;
+  for (int32_t right = 0; from < end && found == NULL; from++) {
+    while (right > 0 && *from != part[right]) right = shorter[right - 1];
+    if (*from == part[right]) right++;
+    if (right == length) found = from - length + 1;
+  }
+  free(shorter);
+  return found;
+}
+
 int32_t jez_text_find(const Text *text, const Text *part, int32_t start) {
   if (part->length == 0) return start;
   const char *from = text->bytes + start;
   const char *end = text->bytes + text->length;
+  // Fast for usual texts. In one such as "aaaaaaaa", most places look right at first, so that is given up after some work.
+  int64_t work = 0;
   while (end - from >= part->length) {
     from = memchr(from, part->bytes[0], (size_t)(end - from - part->length + 1));
     if (from == NULL) return -1;
-    if (memcmp(from, part->bytes, (size_t)part->length) == 0) return (int32_t)(from - text->bytes);
+    int32_t right = 1;
+    while (right < part->length && from[right] == part->bytes[right]) right++;
+    if (right == part->length) return (int32_t)(from - text->bytes);
     from++;
+    work += right;
+    if (work > 4096 && work / 16 > from - text->bytes - start) {
+      const char *found = find_steadily(from, end, part->bytes, part->length);
+      return found == NULL ? -1 : (int32_t)(found - text->bytes);
+    }
   }
   return -1;
 }

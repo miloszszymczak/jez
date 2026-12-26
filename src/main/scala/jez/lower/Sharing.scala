@@ -42,6 +42,10 @@ private final class Sharing(
               case field if field.mutable                           => s"${tpe.show} can change"
             }.orElse(Option.when(isObserved(data))(s"there are weak references to ${tpe.show}"))
               .orElse(if definition.isLibrary then fieldTypes.iterator.flatMap(find(_, true)).nextOption() else first(fieldTypes))
+          // A Lazy holds a factory closure. Its captures need not have the
+          // element type, even when every element is an immutable number.
+          case Type.Data(DataType.Lazy, args) =>
+            first(args).orElse(first(DataType.Lazy.cases.flatMap(_.fieldTypes(args))))
           // The compiler knows what the collections of the library hold.
           case Type.Data(definition, args) if definition.isLibrary && !definition.isImported => first(args)
           // Records of the library's packages can hold functions of the program.

@@ -100,6 +100,7 @@ private fn _problemOf(code: String): SqlProblem =
   else if (code == "23503") SqlProblem.ForeignKey
   else if (code == "23502") SqlProblem.NotNull
   else if (code == "23514") SqlProblem.Check
+  else if (code == "08007" || code == "40003") SqlProblem.Unknown
   else if (code.startsWith("40") || code == "55P03") SqlProblem.Conflict
   else if (code == "57014") SqlProblem.Cancelled
   else if (code.startsWith("28")) SqlProblem.Refused
@@ -111,7 +112,7 @@ private fn _problemOf(code: String): SqlProblem =
 private fn _errorAt(bytes: Array[Byte], start: Int, query: String): SqlError = {
   vl end = start + 1 + _pg_get_int(bytes, start + 1)
   mt at = start + 5
-  vl fields = MtMap(_newTable[Int, String](0))
+  vl fields = MtMap[Int, String]()
   while (at < end && bytes[at].toInt != 0) {
     vl text = _pg_get_text(bytes, at + 1, end)
     fields[bytes[at].toInt] = text
@@ -267,7 +268,7 @@ private fn _choose(plan: _Plan, fields: String): Result[_Choice, SqlError] = {
   mt isUsed = Array.fill(plan.types.size, false)
   mt problem = ""
   mt byOrder = true
-  vl lines = if (fields.isEmpty) Vector(_room[String](0)) else fields.split("\n")
+  vl lines = if (fields.isEmpty) Vector[String]() else fields.split("\n")
   for (line : lines if problem.isEmpty) {
     vl parts = line.split(" ")
     vl name = parts[3]
@@ -312,7 +313,7 @@ record _Answer(pieces: Array[_SqlPiece], hasError: Bool, problem: SqlError+)
 class _LinkState(vl isSecure: Bool, vl load: Array[Long]) {
   // The questions without an answer have the numbers from 'front' to 'next'. The answers
   // stay here until those who have asked take them.
-  mt questions = MtMap(_newTable[Long, _Question](0))
+  mt questions = MtMap[Long, _Question]()
   mt front = 0L
   mt next = 0L
 
@@ -320,44 +321,35 @@ class _LinkState(vl isSecure: Bool, vl load: Array[Long]) {
   mt out = _room[_SqlPiece](0)
   mt isWriting = false
   mt isHeld = false
-  mt writer: Array[Long]+ = None
+  vl writer = _Waiter()
 
   mt problem: SqlError+ = None
-  mt lease = _room[Array[Long]](0)  // what a transaction has to show, if one has the connection
+  mt holdsSession = false  // rollback alone cannot release a session lock
+  // What a transaction has to show, if one has the connection. Behind it are those inside
+  // of each other, which are savepoints. Only the last one can use the connection.
+  mt lease = _room[Array[Long]](0)
   mt isCancelled = false
-  mt isCopying = false              // Only the rows of COPY can go out now.
+  mt isCopying = false     // Only the rows of COPY can go out now.
   mt lastUse = Stopwatch()
 
-  mt plans = MtMap(_newTable[String, _Plan](0))
+  mt plans = MtMap[String, _Plan]()
   mt order = _room[String](0)
   mt choices = MtMap(_newTable[(Int, String), _Choice](0))
   mt count = 0
 
   mt notices = _room[Notice](0)
-  mt listener: Array[Long]+ = None
+  vl listener = _Waiter()
 
   fn hear(notice: Notice+): Unit = {
     notice match {
       case Some(n) => _push(notices, n)
       case None    => ()
     }
-    listener match {
-      case Some(signal) =>
-        listener = None
-        _future_finish(signal)
-      case None => ()
-    }
+    listener._wake()
   }
 
   // Tells the pool how many wait for an answer: -1 if the connection is of no use, and -2 if it is somebody's.
   fn publish(): Unit = _pg_publish(load, if (problem.nonEmpty) -1L else if (lease.size > 0) -2L else next - front)
-
-  fn wakeWriter(): Unit = writer match {
-    case Some(signal) =>
-      writer = None
-      _future_finish(signal)
-    case None => ()
-  }
 
   fn send(id: Long, message: Array[Byte]): Unit =
     if (isWriting || isHeld) _push(out, _SqlPiece(message, 0, message.size))
@@ -365,14 +357,14 @@ class _LinkState(vl isSecure: Bool, vl load: Array[Long]) {
     else if (next - front > 1L) {
       _push(out, _SqlPiece(message, 0, message.size))
       isWriting = true
-      wakeWriter()
+      writer._wake()
     } else {
       vl sent = _net_write(id, message, 0)
       // An error shows when the other 'Future' writes, or when nothing can be read.
       if (isSecure || sent < message.size) {
         _push(out, _SqlPiece(message, if (sent > 0) sent else 0, message.size))
         isWriting = true
-        wakeWriter()
+        writer._wake()
       }
     }
 
@@ -405,7 +397,7 @@ class _LinkState(vl isSecure: Bool, vl load: Array[Long]) {
     problem = Some(error)
     publish()
     for (question : questions.values) if (!question.isDone) _future_finish(question.signal)
-    wakeWriter()
+    writer._wake()
     hear(None)
   }
 
@@ -425,15 +417,25 @@ class _Link(vl server: _Server, vl connection: Connection, vl process: Int, vl k
   vl _id = connection._socket._id
 
   // Asks without waiting. 'lease' is what a transaction has to show. The result is -1 if
-  // the connection is of no use, and -2 if it is a transaction's.
+  // the connection is of no use, -2 if it is a transaction's, -3 while rows go into a
+  // table, and -4 if there is another transaction inside of this one.
   fn _start(message: Array[Byte], signal: Array[Long], lease: Array[Long]+, isQuiet: Bool, isCopy: Bool = false): Long = {
     vl id = _id
-    _state.use { s =>
-      if (s.problem.nonEmpty) -1L
-      else if (!_mayUse(s, lease)) -2L
-      else if (s.isCopying) -3L
-      else s.ask(id, message, signal, isQuiet, isCopy)
+    _whenFree(() => _state.use { s =>
+      vl refusal = _refusalFor(s, id, lease)
+      if (refusal < 0L) refusal else s.ask(id, message, signal, isQuiet, isCopy)
+    })
+  }
+
+  // Tries again while the connection still has to get rid of a transaction whose 'Future' was cancelled.
+  fn _whenFree(ask: () => Long): Long = {
+    vl watch = Stopwatch()
+    mt number = ask()
+    while (number == -5L && watch.elapsed < 10.seconds) {
+      _future_wait(_newSignal(), 0L, 5000000)
+      number = ask()
     }
+    number
   }
 
   fn _wait(number: Long, signal: Array[Long], limit: Duration): Result[_Answer, SqlError] = {
@@ -467,7 +469,7 @@ class _Link(vl server: _Server, vl connection: Connection, vl process: Int, vl k
     }
   }
 
-  fn _refusal(number: Long): SqlError = if (number == -3L) _isBusy else _state.use { s => s.problem }.getOrElse(_taken)
+  fn _refusal(number: Long): SqlError = if (number == -3L) _isBusy else if (number < -3L) _hasInner else _state.use { s => s.problem }.getOrElse(_taken)
 
   // Runs a COPY that gets its data from here. If whoever does this stops in the middle,
   // the reader ends the connection.
@@ -528,7 +530,7 @@ class _Link(vl server: _Server, vl connection: Connection, vl process: Int, vl k
           s.notices = rest
           Some(Ok(first))
         } else {
-          s.listener = Some(signal)
+          s.listener._signal = Some(signal)
           s.problem.map(e => Err(e))
         }
       }
@@ -640,6 +642,98 @@ class _Link(vl server: _Server, vl connection: Connection, vl process: Int, vl k
     !isOld
   }
 
+  // Starts a transaction inside of the one with the token 'lease', which then can't use the
+  // connection until that is over.
+  fn _enter(lease: Array[Long], token: Array[Long], options: String, limit: Duration): Result[Unit, SqlError] = {
+    vl id = _id
+    vl signal = _newSignal()
+    vl number = _whenFree(() => _state.use { s =>
+      vl refusal = _refusalFor(s, id, Some(lease))
+      if (refusal < 0L) refusal
+      else {
+        vl name = _savepoint(s.lease.size)
+        _push(s.lease, token)
+        s.ask(id, _simple(81, "savepoint $name$options"), signal, false)
+      }
+    })
+    if (number < 0L) Err(_refusal(number))
+    else {
+      vl result = _wait(number, signal, limit).flatMap(a => if (a.hasError) Err(_errorIn(a.pieces, "")) else Ok(()))
+      if (!result.isOk) _leave(token)
+      result
+    }
+  }
+
+  // Undoes everything since the start of an inner transaction, also of those inside of it, and
+  // gives the connection back to the outer one. If that doesn't work, nobody knows what
+  // the outer one would do, so the connection ends.
+  fn _leave(token: Array[Long]): Unit = {
+    vl id = _id
+    vl signal = _newSignal()
+    vl number = _state.use { s =>
+      vl place = _placeIn(s.lease, token)
+      if (s.problem.nonEmpty || place < 1) -1L
+      else {
+        s.lease = _shortened(s.lease, place)
+        s.ask(id, _simple(81, _undoing(place)), signal, false)
+      }
+    }
+    if (number >= 0L) {
+      vl isDone = _wait(number, signal, 10.seconds) match {
+        case Ok(answer) => !answer.hasError
+        case Err(_)     => false
+      }
+      if (!isDone) _end(_lostInner)
+    }
+  }
+
+  // Ends an inner transaction whose changes stay.
+  fn _keep(token: Array[Long], limit: Duration): Result[Unit, SqlError] = {
+    vl name = _savepoint(_state.use { s => _placeIn(s.lease, token) })
+    vl signal = _newSignal()
+    vl number = _start(_simple(81, "release savepoint $name"), signal, Some(token), false)
+    if (number < 0L) {
+      vl problem = _refusal(number)
+      _leave(token)
+      Err(problem)
+    } else _wait(number, signal, limit) match {
+      case Ok(answer) if !answer.hasError =>
+        _state.use { s =>
+          vl place = _placeIn(s.lease, token)
+          if (place > 0) s.lease = _shortened(s.lease, place)
+        }
+        Ok(())
+      // A query had an error before.
+      case Ok(_) =>
+        _leave(token)
+        Err(_undone)
+      case Err(e) =>
+        _end(_lostInner)
+        Err(e)
+    }
+  }
+
+  // Ends the transaction with this token, whose changes stay. The server either answers, or nobody knows.
+  fn _finish(token: Array[Long], limit: Duration): Result[Unit, SqlError] = {
+    vl signal = _newSignal()
+    vl number = _start(_simple(81, "commit"), signal, Some(token), false)
+    if (number < 0L) {
+      vl problem = _refusal(number)
+      _give(token, "rollback")
+      Err(problem)
+    } else _wait(number, signal, limit) match {
+      case Ok(answer) =>
+        _give(token, "")
+        if (answer.hasError) Err(_errorIn(answer.pieces, "commit"))
+        // The server says 'ROLLBACK' if a query had an error before.
+        else if (_tagOf(answer.pieces).startsWith("ROLLBACK")) Err(_undone)
+        else Ok(())
+      case Err(e) =>
+        _end(_ended)
+        Err(SqlError(SqlProblem.Unknown, "nobody knows whether the transaction counts, because the server didn't confirm its end: ${e.message}", e.code))
+    }
+  }
+
   // Gives it back, after a last command that nobody waits for.
   fn _give(token: Array[Long], last: String): Unit = {
     vl id = _id
@@ -669,7 +763,7 @@ class _Link(vl server: _Server, vl connection: Connection, vl process: Int, vl k
         if (work.size > 0) s.out = _room[_SqlPiece](0)
         else {
           s.isWriting = false
-          s.writer = Some(signal)
+          s.writer._signal = Some(signal)
         }
         (Vector(work), s.problem.nonEmpty)
       }
@@ -710,7 +804,7 @@ class _Link(vl server: _Server, vl connection: Connection, vl process: Int, vl k
         // The server can say why it ends the connection.
         vl told = _state.use { s => s.questions.get(s.front) match {
           case Some(question) => Vector(question.pieces)
-          case None           => Vector(_room[_SqlPiece](0))
+          case None           => Vector[_SqlPiece]()
         } }.append(_SqlPiece(buffer, start, seen))
         vl reason = _errorIn(told._toArray, "")
         _end(if (reason != _ended || count == 0) reason else _fromNet(_netError(count), server))
@@ -732,7 +826,7 @@ class _Link(vl server: _Server, vl connection: Connection, vl process: Int, vl k
           // A long answer comes in larger parts.
           vl usual = if (seen - start > _room64 / 2) 1048576 else _room64
           vl larger = _fullBytes(if (needed + 8192 > usual) needed + 8192 else usual)
-          _pg_move(buffer, seen, end, larger)
+          _bytes_copy(buffer, seen, end, larger, 0)
           end -= seen
           buffer = larger
           start = 0
@@ -799,14 +893,14 @@ class _Link(vl server: _Server, vl connection: Connection, vl process: Int, vl k
     vl id = _id
     vl cancels = _state.use { s =>
       vl isAlone = s.questions.get(s.front) match {
-        case Some(question) => !question.isQuiet && _pg_is_alone(question.signal)
+        case Some(question) => !question.isQuiet && _is_alone(question.signal)
         case None           => false
       }
-      vl isGone = s.lease.size > 0 && _pg_is_alone_at(s.lease, 0)
-      if (isGone && s.isCopying) s.fail(_ended)
+      vl isGone = s.lease.size > 0 && _is_alone_at(s.lease, 0)
+      if (isGone && (s.isCopying || s.holdsSession)) s.fail(_ended)
       // Answers that came after somebody had stopped to wait.
       for (number : s.questions.keys.toVector) s.questions.get(number) match {
-        case Some(question) => if (question.isDone && _pg_is_alone(question.signal)) s.questions.remove(number)
+        case Some(question) => if (question.isDone && _is_alone(question.signal)) s.questions.remove(number)
         case None           => ()
       }
       if (isGone && s.problem.isEmpty) {
@@ -828,7 +922,7 @@ class _Link(vl server: _Server, vl connection: Connection, vl process: Int, vl k
         s.isHeld = false
         if (s.out.size > 0) {
           s.isWriting = true
-          s.wakeWriter()
+          s.writer._wake()
         }
       }
     }
@@ -846,21 +940,65 @@ private fn _inOne(pieces: Vector[_SqlPiece]): Vector[_SqlPiece] = {
     vl all = _fullBytes(size.toInt)
     mt at = 0
     for (piece : pieces) {
-      _pg_copy(piece.bytes, piece.start, piece.end, all, at)
+      _bytes_copy(piece.bytes, piece.start, piece.end, all, at)
       at += piece.end - piece.start
     }
-    Vector(Array.fill(1, _SqlPiece(all, 0, at)))
+    Vector(_only(_SqlPiece(all, 0, at)))
   }
 }
 
 private vl _taken = SqlError(SqlProblem.Other, "the transaction has ended, so nothing can use it any more")
+
+private vl _hasInner = SqlError(SqlProblem.Other, "there is a transaction inside of this one, so only that can use the database until it is over")
+private vl _lostInner = SqlError(SqlProblem.Connection, "a transaction inside of another one couldn't be undone, so nothing of both has happened")
 
 private vl _isBusy = SqlError(SqlProblem.Other, "rows are going into a table on this connection, so nothing else can use it until that is done")
 private fn _refused[T](error: Error): Result[T, Error] = Err(error)
 
 private fn _mayUse(s: _LinkState, lease: Array[Long]+): Bool = lease match {
   case None        => s.lease.size == 0
-  case Some(token) => s.lease.size > 0 && _pg_is_same(_get(s.lease, 0), token)
+  case Some(token) => _placeIn(s.lease, token) >= 0
+}
+
+private fn _placeIn(all: Array[Array[Long]], token: Array[Long]): Int = {
+  mt place = all.size - 1
+  while (place >= 0 && !_pg_is_same(_get(all, place), token)) place -= 1
+  place
+}
+
+// Without those from 'size' on.
+private fn _shortened(all: Array[Array[Long]], size: Int): Array[Array[Long]] = {
+  mt result = _room[Array[Long]](size)
+  for (i : 0 until size) _push(result, _get(all, i))
+  result
+}
+
+private fn _savepoint(place: Int): String = "jez$place"
+private fn _undoing(place: Int): String = "rollback to savepoint ${_savepoint(place)}; release savepoint ${_savepoint(place)}"
+
+// Below 0 if this one can't ask now, as '_start' says, and -5 if it can soon.
+private fn _refusalFor(s: _LinkState, id: Long, lease: Array[Long]+): Long =
+  if (s.problem.nonEmpty) -1L
+  else if (!_mayUse(s, lease)) -2L
+  else if (s.isCopying) -3L
+  else lease match {
+    case Some(token) => _refusalInside(s, id, token)
+    case None        => 0L
+  }
+
+// Whether another transaction is inside of this one. Those that nothing refers to any more,
+// because their 'Future' was cancelled, are undone here, once the server isn't busy with them.
+private fn _refusalInside(s: _LinkState, id: Long, token: Array[Long]): Long = {
+  vl place = _placeIn(s.lease, token)
+  mt from = s.lease.size
+  while (from > place + 1 && _is_alone_at(s.lease, from - 1)) from -= 1
+  if (from == s.lease.size) if (from == place + 1) 0L else -4L
+  else if (s.front != s.next) -5L
+  else {
+    s.lease = _shortened(s.lease, from)
+    s.ask(id, _simple(81, _undoing(from)), _newSignal(), true)
+    if (from == place + 1) 0L else -4L
+  }
 }
 
 private fn _errorIn(pieces: Array[_SqlPiece], query: String): SqlError = {
@@ -923,7 +1061,7 @@ private class _Greeting(vl connection: Connection, vl server: _Server) {
       case None =>
         vl size = _pg_needs(bytes, at, bytes.size)
         vl message = _fullBytes(size)
-        _pg_move(bytes, at, at + size, message)
+        _bytes_copy(bytes, at, at + size, message, 0)
         at += size
         if (message[0].toInt == 69) Err(_errorAt(message, 0, "")) else Ok(message)
     }
@@ -976,7 +1114,7 @@ private fn _openLink(server: _Server, limit: Duration, free: Shared[_Waiting]): 
   _pg_end(place)
   greeting.write(_finished())?
   mt process = 0
-  mt key: Bytes = Vector(_room[Byte](0))
+  mt key: Bytes = Vector[Byte]()
   mt isReady = false
   while (!isReady) {
     vl message = greeting.read()?
@@ -985,7 +1123,7 @@ private fn _openLink(server: _Server, limit: Duration, free: Shared[_Waiting]): 
     else if (kind == 75) {
       process = _pg_get_int(message, 5)
       vl rest = _fullBytes(message.size - 9)
-      _pg_move(message, 9, message.size, rest)
+      _bytes_copy(message, 9, message.size, rest, 0)
       key = Vector(rest)
     }
     else if (kind == 90) isReady = true
@@ -1005,7 +1143,7 @@ private fn _prove(greeting: _Greeting, server: _Server, message: Array[Byte]): R
   else if (server.password.isEmpty) Err(SqlError(SqlProblem.Refused, "no connection to ${server.place}: the server wants a password for '${server.user}', and the address has none"))
   else if (method == 5) {
     vl salt = _fullBytes(4)
-    _pg_move(message, 9, 13, salt)
+    _bytes_copy(message, 9, 13, salt, 0)
     greeting.write(_simple(112, _pg_md5(server.user, server.password, salt)))
   } else if (method == 3 && server.isSecure) greeting.write(_simple(112, server.password))
   else if (method == 3) Err(SqlError(SqlProblem.Refused, "no connection to ${server.place}: the server wants the password in plain text, and that only works with TLS"))
@@ -1041,7 +1179,7 @@ private fn _proveSecretly(greeting: _Greeting, server: _Server, message: Array[B
 
     vl challenge = _continued(greeting, server, 11)?
     vl nonce = _part(challenge, "r")
-    vl salt = Bytes.fromBase64(_part(challenge, "s")).getOrElse(Vector(_room[Byte](0)))
+    vl salt = Bytes.fromBase64(_part(challenge, "s")).getOrElse(Vector[Byte]())
     vl rounds = _part(challenge, "i").toInt.getOrElse(0)
     if (!nonce.startsWith(own) || nonce == own || salt.isEmpty || rounds < 1 || rounds > 10000000) Err(_strange(server))
     else {
@@ -1102,7 +1240,7 @@ private fn _wakeNext(free: Shared[_Waiting]): Unit = free.use { w =>
   mt rest = _room[Array[Long]](0)
   mt isDone = false
   for (i : 0 until w.signals.size) if (isDone) _push(rest, _get(w.signals, i))
-  else if (!_pg_is_alone_at(w.signals, i)) {
+  else if (!_is_alone_at(w.signals, i)) {
     _future_finish(_get(w.signals, i))
     isDone = true
   }
@@ -1113,7 +1251,7 @@ private fn _wakeNext(free: Shared[_Waiting]): Unit = free.use { w =>
 record _OpenLink(link: _Link, reader: Future[Unit], writer: Future[Unit])
 
 class _PoolState {
-  mt links = MtVector(_room[_OpenLink](0))
+  mt links = MtVector[_OpenLink]()
   mt opening = _room[Array[Long]](0)  // one for each connection that somebody opens
   mt isClosed = false
 }
@@ -1206,7 +1344,7 @@ private fn _without(all: Array[Array[Long]], token: Array[Long]): Array[Array[Lo
 }
 private fn _living(all: Array[Array[Long]]): Array[Array[Long]] = {
   mt rest = _room[Array[Long]](all.size)
-  for (i : 0 until all.size) if (!_pg_is_alone_at(all, i)) _push(rest, _get(all, i))
+  for (i : 0 until all.size) if (!_is_alone_at(all, i)) _push(rest, _get(all, i))
   rest
 }
 
@@ -1228,11 +1366,25 @@ class _PoolDriver(vl _pool: _Pool, vl _limit: Duration) extends _Driver {
   fn _run(query: Sql): Result[Long, SqlError] = _on(link => link._query(query, "", 0, None, _limit)).map(r => _changedBy(r))
   fn _script(text: String): Result[Unit, SqlError] = _on(link => link._ask(_simple(81, text), None, _limit, text)).map(r => ())
 
-  fn _begin(options: String): Result[_Driver, SqlError] = {
+  // Keep the session until the caller releases its lock. An error or
+  // cancellation must never return a potentially locked connection to the pool.
+  fn _withSession(work: Database => Result[Bool, Error]): Result[Bool, Error] = {
     vl lease = _taking()?
+    lease.link._state.use { s => s.holdsSession = true }
+    vl result = work(Database(_LeaseDriver(lease, _limit, lease.token, 0)))
+    if (result.isOk) {
+      lease.link._state.use { s => s.holdsSession = false }
+      lease.link._give(lease.token, "")
+    } else lease.link._end(_ended)
+    result
+  }
+
+  fn _begin(level: Int, readOnly: Bool): Result[_Driver, SqlError] = {
+    vl lease = _taking()?
+    vl isolation = if (level == 0) "" else " isolation level ${if (level == 1) "read committed" else if (level == 2) "repeatable read" else "serializable"}"
     // Nobody waits for the answer. If it is an error, the next query has one too.
-    lease.link._start(_simple(81, "begin $options"), _newSignal(), Some(lease.token), true)
-    Ok(_LeaseDriver(lease, _limit, 0))
+    lease.link._start(_simple(81, "begin$isolation${if (readOnly) " read only" else ""}"), _newSignal(), Some(lease.token), true)
+    Ok(_LeaseDriver(lease, _limit, lease.token, level))
   }
 
   fn _taking(): Result[_Lease, SqlError] = {
@@ -1243,11 +1395,12 @@ class _PoolDriver(vl _pool: _Pool, vl _limit: Duration) extends _Driver {
   fn _commit(): Result[Unit, SqlError] = Ok(())
   fn _undo(): Unit = ()
   fn _cursor(query: Sql, fields: String, count: Int): Result[_Cursor, SqlError] = {
-    vl inside = _begin("read only")?
-    inside._cursor(query, fields, count)
+    vl lease = _taking()?
+    lease.link._start(_simple(81, "begin read only"), _newSignal(), Some(lease.token), true)
+    _LeaseDriver(lease, _limit, lease.token, 0)._open(query, fields, count, true)
   }
   fn _copy(command: String, next: () => Result[Array[Byte]+, Error]): Result[Long, Error] = {
-    vl inside = _begin("")?
+    vl inside = _begin(0, false)?
     inside._copy(command, next) match {
       case Ok(count) =>
         inside._commit()?
@@ -1278,35 +1431,37 @@ private fn _openedLink(link: _Link): _OpenLink = _OpenLink(link, Future._create(
 // because a 'Future' was cancelled, the reader of the connection notices that.
 record _Lease(link: _Link, token: Array[Long])
 
-private vl _undone = SqlError(SqlProblem.Conflict, "nothing of the transaction has happened, because one of its queries had an error")
+private vl _undone = SqlError(SqlProblem.Other, "nothing of the transaction has happened, because one of its queries had an error")
 
-class _LeaseDriver(vl _lease: _Lease, vl _limit: Duration, vl _depth: Int) extends _Driver {
-  fn _query(query: Sql, fields: String, most: Int): Result[_Rows, SqlError] = _lease.link._query(query, fields, most, Some(_lease.token), _limit)
-  fn _run(query: Sql): Result[Long, SqlError] = _lease.link._query(query, "", 0, Some(_lease.token), _limit).map(r => _changedBy(r))
+// '_token' is that of the lease, or a new one for a transaction inside of another one. '_level' is
+// the isolation, as in '_begin'.
+class _LeaseDriver(vl _lease: _Lease, vl _limit: Duration, vl _token: Array[Long], vl _level: Int) extends _Driver {
+  fn _query(query: Sql, fields: String, most: Int): Result[_Rows, SqlError] = _lease.link._query(query, fields, most, Some(_token), _limit)
+  fn _run(query: Sql): Result[Long, SqlError] = _lease.link._query(query, "", 0, Some(_token), _limit).map(r => _changedBy(r))
   fn _script(text: String): Result[Unit, SqlError] = _command(text).map(r => ())
-  fn _command(text: String): Result[Array[_SqlPiece], SqlError] = _lease.link._ask(_simple(81, text), Some(_lease.token), _limit, text)
+  fn _command(text: String): Result[Array[_SqlPiece], SqlError] = _lease.link._ask(_simple(81, text), Some(_token), _limit, text)
+  fn _isInner: Bool = !_pg_is_same(_token, _lease.token)
 
-  fn _begin(options: String): Result[_Driver, SqlError] = {
-    _command("savepoint jez${_depth + 1}")?
-    Ok(_LeaseDriver(_lease, _limit, _depth + 1))
-  }
+  fn _withSession(work: Database => Result[Bool, Error]): Result[Bool, Error] =
+    Err(SqlError(SqlProblem.Other, "a migration outside a transaction needs a database, not a transaction"))
 
-  fn _commit(): Result[Unit, SqlError] =
-    if (_depth > 0) _command("release savepoint jez$_depth").map(r => ())
+  fn _begin(level: Int, readOnly: Bool): Result[_Driver, SqlError] =
+    if (level > _level) Err(SqlError(SqlProblem.Other, "a transaction inside of another one can't have a higher isolation than that"))
     else {
-      vl answer = _command("commit")
-      _lease.link._give(_lease.token, "")
-      // The server says 'ROLLBACK' if a query had an error before.
-      if (_tagOf(answer?).startsWith("ROLLBACK")) Err(_undone) else Ok(())
+      vl token = _newSignal()
+      _lease.link._enter(_token, token, if (readOnly) "; set transaction read only" else "", _limit)?
+      Ok(_LeaseDriver(_lease, _limit, token, _level))
     }
 
-  fn _undo(): Unit =
-    if (_depth > 0) _command("rollback to savepoint jez$_depth; release savepoint jez$_depth")
-    else _lease.link._give(_lease.token, "rollback")
+  fn _commit(): Result[Unit, SqlError] = if (_isInner) _lease.link._keep(_token, _limit) else _lease.link._finish(_token, _limit)
+  fn _undo(): Unit = if (_isInner) _lease.link._leave(_token) else _lease.link._give(_token, "rollback")
 
-  fn _cursor(query: Sql, fields: String, count: Int): Result[_Cursor, SqlError] = {
+  fn _cursor(query: Sql, fields: String, count: Int): Result[_Cursor, SqlError] = _open(query, fields, count, false)
+
+  // With 'isAlone', the transaction is only there for this, and ends with it.
+  fn _open(query: Sql, fields: String, count: Int, isAlone: Bool): Result[_Cursor, SqlError] = {
     vl link = _lease.link
-    vl plan = link._planOf(query, Some(_lease.token), _limit)?
+    vl plan = link._planOf(query, Some(_token), _limit)?
     vl choice = link._choiceOf(plan, fields)?
     vl forms = _formsOf(plan, query)?
     vl portal = "c${link._state.use { s =>
@@ -1317,28 +1472,28 @@ class _LeaseDriver(vl _lease: _Lease, vl _limit: Duration, vl _depth: Int) exten
     _putBind(portal, plan, query, choice, forms)
     _putExecute(portal, count)
     _putSync()
-    vl cursor = _PortalCursor(this, portal, choice, count, _sql_shown(query._text))
+    vl cursor = _PortalCursor(this, portal, choice, count, _sql_shown(query._text), isAlone)
     cursor.ask(_finished())?
     Ok(cursor)
   }
 
-  fn _copy(command: String, next: () => Result[Array[Byte]+, Error]): Result[Long, Error] = _lease.link._copy(command, next, _lease.token, _limit)
+  fn _copy(command: String, next: () => Result[Array[Byte]+, Error]): Result[Long, Error] = _lease.link._copy(command, next, _token, _limit)
   fn _listen(channels: Vector[String]): Result[_Notices, SqlError] =
     Err(SqlError(SqlProblem.Other, "a transaction can't listen, because it only hears something after its end"))
-  fn _check(query: Sql, fields: String, values: Vector[String]): Result[Unit, SqlError] = _lease.link._check(query, fields, values, Some(_lease.token), _limit)
-  fn _within(limit: Duration): _Driver = _LeaseDriver(_lease, limit, _depth)
+  fn _check(query: Sql, fields: String, values: Vector[String]): Result[Unit, SqlError] = _lease.link._check(query, fields, values, Some(_token), _limit)
+  fn _within(limit: Duration): _Driver = _LeaseDriver(_lease, limit, _token, _level)
   fn _close(): Unit = _stop("a transaction can't close its database")
 }
 
 // Rows that come in parts. The next part is on its way while the program uses the last one.
-class _PortalCursor(vl driver: _LeaseDriver, vl portal: String, vl choice: _Choice, vl count: Int, vl query: String) extends _Cursor {
+class _PortalCursor(vl driver: _LeaseDriver, vl portal: String, vl choice: _Choice, vl count: Int, vl query: String, vl isAlone: Bool) extends _Cursor {
   mt number = -1L
   mt signal = _newSignal()
   mt isOver = false
 
   fn ask(message: Array[Byte]): Result[Unit, SqlError] = {
     signal = _newSignal()
-    number = driver._lease.link._start(message, signal, Some(driver._lease.token), false)
+    number = driver._lease.link._start(message, signal, Some(driver._token), false)
     if (number < 0L) Err(driver._lease.link._refusal(number)) else Ok(())
   }
 
@@ -1356,14 +1511,14 @@ class _PortalCursor(vl driver: _LeaseDriver, vl portal: String, vl choice: _Choi
         ask(_finished())?
       } else {
         isOver = true
-        if (driver._depth == 0) driver._lease.link._give(driver._lease.token, "commit")
+        if (isAlone) driver._lease.link._give(driver._token, "commit")
       }
       Ok(Some(_Rows(answer.pieces, choice)))
     }
 
   fn _failed(error: SqlError): Result[Unit, SqlError] = {
     isOver = true
-    if (driver._depth == 0) driver._undo()
+    if (isAlone) driver._undo()
     Err(error)
   }
 }
@@ -1406,12 +1561,8 @@ private fn _pg_get_int(bytes: Array[Byte], at: Int): Int = _native
 private fn _pg_get_short(bytes: Array[Byte], at: Int): Int = _native
 private fn _pg_get_text(bytes: Array[Byte], at: Int, end: Int): String = _native
 private fn _pg_after(bytes: Array[Byte], at: Int, end: Int): Int = _native
-private fn _pg_move(from: Array[Byte], start: Int, end: Int, to: Array[Byte]): Unit = _native
-private fn _pg_copy(from: Array[Byte], start: Int, end: Int, to: Array[Byte], at: Int): Unit = _native
 private fn _pg_publish(number: Array[Long], value: Long): Unit = _native
 private fn _pg_published(number: Array[Long]): Long = _native
-private fn _pg_is_alone(signal: Array[Long]): Bool = _native
-private fn _pg_is_alone_at(signals: Array[Array[Long]], index: Int): Bool = _native
 private fn _pg_is_same(a: Array[Long], b: Array[Long]): Bool = _native
 private fn _pg_random(to: Array[Byte]): Unit = _native
 private fn _pg_proof(password: String, salt: Array[Byte], rounds: Int, messages: String): String = _native

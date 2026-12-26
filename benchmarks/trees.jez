@@ -1,4 +1,6 @@
 // Builds and walks many short-lived trees next to one that stays.
+import measure.rounds
+
 enum Tree {
   case Leaf
   case Node(left: Tree, right: Tree)
@@ -24,10 +26,6 @@ fn round(): Long = {
 
 fn main(): Unit = {
   vl long = build(18)
-  mt i = 0
-  while (i < 40) {
-    print(round())
-    i += 1
-  }
+  rounds(_ => round())
   print(long.count)
 }

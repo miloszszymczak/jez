@@ -12,7 +12,7 @@ import jez.random.Random
 // value, and the count is exact. Then it only keeps 2^precision bytes. Each one
 // has the longest row of zeros in a part of the hashes. 'count' is the improved
 // estimate of Otmar Ertl (2017), which needs no tables for small counts.
-record HyperLogLog[T](precision: Int = 14, _found: _Found = _Found(Set(_newTable[Long, Unit](0)), _room[Byte](0))) extends _Keyed[T] {
+record HyperLogLog[T](precision: Int = 14, _found: _Found = _Found(Set[Long](), _room[Byte](0))) extends _Keyed[T] {
   fn add(value: T): HyperLogLog[T] = {
     _checkPrecision(precision)
     vl found = _ownedFound(_found)
@@ -58,7 +58,7 @@ class _Found(mt _few: Set[Long], mt _longest: Array[Byte]) {
 
   fn _spread(precision: Int): Unit = {
     vl hashes = _few
-    _few = Set(_newTable[Long, Unit](0))
+    _few = Set[Long]()
     _longest = Array.fill(1 << precision, 0.toByte)
     for (hash : hashes) _note(hash, precision)
   }
@@ -129,7 +129,7 @@ private fn _tau(start: Double): Double =
     sum / 3.0
   }
 
-private fn _llvm_sqrt[T](x: T): T = _native
+private fn _llvm_sqrt[T](x: T): T = _native("local", "ends")
 
 // Whether a value has been added. Each value sets a few bits. If one of them is
 // missing, the value can't be there. Otherwise it may be.
@@ -532,7 +532,7 @@ class _Kept[T](mt _values: Array[T], mt _count: Long) {
 
 // For 'agg' of a 'Dataset'. Each state belongs to one group, so it changes in place.
 
-fn _hashesOf[T](value: T): _Found = _hashesWith(_Found(Set(_newTable[Long, Unit](0)), _room[Byte](0)), value)
+fn _hashesOf[T](value: T): _Found = _hashesWith(_Found(Set[Long](), _room[Byte](0)), value)
 fn _hashesWith[T](found: _Found, value: T): _Found = {
   found._include(_longHash(value), 14)
   found

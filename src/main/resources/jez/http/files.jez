@@ -7,7 +7,7 @@ import jez.time.*
 // and it can ask for a part, for example to go on with a download.
 fn _fileAnswer(path: String, request: Request, kind: String): Response = {
   vl id = _openFile(path)
-  if (id < 0L) HttpError(404, "there is nothing at this address").toResponse
+  if (id < 0L) _nothingFound()
   else {
     vl file = _Socket(id)
     vl size = _fileSize(file)
@@ -35,7 +35,7 @@ private vl _filePart = 65536
 private fn _partOf(file: _Socket, status: Int, headers: Headers, start: Long, end: Long): Response =
   // Small ones can go out together with the headers, and 'compress' can make them smaller.
   if (end - start <= _filePart.toLong) Response(status, headers, _readFile(file, start, (end - start).toInt))
-  else Response(status, headers, Vector(_room[Byte](0)), Some(_Stream(out => {
+  else Response(status, headers, Vector[Byte](), Some(_Stream(out => {
     mt at = start
     while (at < end) {
       vl part = _readFile(file, at, if (end - at < _filePart.toLong) (end - at).toInt else _filePart)
@@ -78,7 +78,7 @@ fn _fileIn(folder: String, request: Request, maxAge: Duration): Response = {
   vl isHidden = parts.exists(p => p.startsWith(".") && p != ".well-known")
   // Only the last one can be empty: '/docs/' is a folder.
   vl isOdd = parts.take(parts.size - 1).exists(p => p.isEmpty)
-  if (isHidden || isOdd) HttpError(404, "there is nothing at this address").toResponse
+  if (isHidden || isOdd) _nothingFound()
   else {
     vl path = if (name.isEmpty) folder else "$folder/$name"
     vl isFolder = _openFile(path) match {
@@ -92,7 +92,7 @@ fn _fileIn(folder: String, request: Request, maxAge: Duration): Response = {
       // Links in the page would lead to a wrong place otherwise.
       vl query = request.queryText
       Response(308, Headers._create("Location" -> "${request.path}/${if (query.isEmpty) "" else "?$query"}"))
-    } else if (hasSlash && !isFolder) HttpError(404, "there is nothing at this address").toResponse
+    } else if (hasSlash && !isFolder) _nothingFound()
     else {
       vl answer = _fileAnswer(if (isFolder) "$path/index.html" else path, request, "")
       if (answer.status >= 400) answer

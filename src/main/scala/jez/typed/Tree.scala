@@ -1,12 +1,14 @@
 package jez.typed
 
+import jez.core.Effect
 import jez.syntax.Span
 
 /** What the type checker produces: a program in which every name is resolved,
   * every expression has a type, and every written number has its final value.
   * All other definitions are reached from `main`. `imported` are the packages of the library that its files import.
+  * `others` are functions that belong to it too, although `main` may not use them, with types for their type parameters.
   */
-final case class Program(main: Signature, imported: List[List[String]])
+final case class Program(main: Signature, imported: List[List[String]], others: List[(Signature, List[Type])] = Nil)
 
 /** A function with `@test`, in the package `path`. */
 final case class Test(name: String, text: String, path: List[String], file: String):
@@ -145,7 +147,7 @@ object Expr:
   final case class Builtin(operation: Operation, args: List[Expr], tpe: Type) extends Expr
 
   /** The body of a library function that is written in C. */
-  final case class Native(tpe: Type) extends Expr
+  final case class Native(tpe: Type, effects: Set[Effect]) extends Expr
 
   /** `-` on a number. */
   final case class Negate(operand: Expr)(val span: Span) extends Expr:
@@ -257,6 +259,8 @@ enum Operation:
 
   /** Whether the first value comes before the second one. */
   case Less
+  /** Structural equality, including two NaNs of the same type. */
+  case SameValue
   case Hash
 
   /** The same with 64 bits, and the same in each run of a program. */
@@ -285,6 +289,8 @@ enum Operation:
 
   /** `+` on numbers, which stops the program where the library was called if the result is too big. */
   case Add
+  /** The caller checks the sum itself, even in release builds. */
+  case WrappingAdd
   case Zero
 
   /** Stops the program with a message, or because of an index and a size. */

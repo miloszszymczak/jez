@@ -8,7 +8,7 @@ fn _isNumber(json: Json): Bool = json match {
 fn _numberText(json: Json): String = json match {
   case Whole(value)   => "$value"
   case Decimal(value) => "$value"
-  case Number(digits) => digits
+  case Number(digits) => digits._text
   case _              => "0"
 }
 
@@ -84,7 +84,7 @@ fn _hashOf(json: Json): Int = json match {
   case Whole(value)      => _hash(value.toDouble)
   case Decimal(value)    => if (value == 0.0) _hash(0.0) else _hash(value)
   case Number(digits) => {
-    vl value = _text_to_decimal(digits)
+    vl value = _text_to_decimal(digits._text)
     if (value == 0.0) _hash(0.0) else _hash(value)
   }
   case Text(value) => _hash(value)
@@ -156,8 +156,8 @@ fn _writeCanonical(json: Json): Unit = json match {
   case _ => json._writeTo()
 }
 
-fn _json_compare(a: String, b: String): Int = _native
-fn _json_is_whole(number: String): Bool = _native
-fn _json_is_multiple(number: String, of: String): Bool = _native
-fn _json_put_script_number(value: Double): Unit = _native
-fn _json_key_order(a: String, b: String): Int = _native
+fn _json_compare(a: String, b: String): Int = _native("local")
+fn _json_is_whole(number: String): Bool = _native("local")
+fn _json_is_multiple(number: String, of: String): Bool = _native("local")
+fn _json_put_script_number(value: Double): Unit = _native("local")
+fn _json_key_order(a: String, b: String): Int = _native("local")

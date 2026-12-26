@@ -5,6 +5,9 @@
 
 void jez_bytes_from_text(const Text *text, Array *to) { memcpy(BYTES(to), text->bytes, (size_t)text->length); }
 
+// Copies into an array with enough room.
+void jez_bytes_copy(const Array *from, int32_t start, int32_t end, Array *to, int32_t at) { memcpy(BYTES(to) + at, BYTES(from) + start, (size_t)(end - start)); }
+
 bool jez_bytes_are_text(const Array *from) { return is_utf8(BYTES(from), from->length); }
 
 Text *jez_bytes_text(const Array *from) { return text_of((const char *)BYTES(from), from->length); }

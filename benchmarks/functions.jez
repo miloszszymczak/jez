@@ -1,4 +1,6 @@
 // Passes functions to the methods of a linked list. The functions use variables around them.
+import measure.rounds
+
 enum Chain[T] {
   case Link(head: T, tail: Chain[T])
   case End
@@ -54,9 +56,5 @@ fn round(): Long = {
 }
 
 fn main(): Unit = {
-  mt i = 0
-  while (i < 40) {
-    print(round())
-    i += 1
-  }
+  rounds(_ => round())
 }

@@ -41,6 +41,9 @@ object Main:
       |use the other files in the folder of file.jez, and import packages from the
       |folders below it.
       |
+      |With 'jez run --memory', the program says at its end how many objects it never
+      |freed, which are those that refer to each other in a circle.
+      |
       |Without --release, whole numbers that get too big stop the program.
       |With it, they wrap around.
       |
@@ -71,7 +74,8 @@ object Main:
       case _ => (args, Nil)
     val mode = if own.contains("--release") then BuildMode.Release else BuildMode.Development
     given Access = Access(isOffline = own.contains("--offline"), isLocked = own.contains("--locked"))
-    own.filterNot(Set("--release", "--offline", "--locked")) match
+    own.filterNot(Set("--release", "--offline", "--locked", "--memory")) match
+      case command if own.contains("--memory") && !command.headOption.contains("run") => failure("'--memory' only works with 'jez run'")
       case List("new", folder) if mode == BuildMode.Development  => Project.create(Path.of(folder)).fold(failure, _ => 0)
       case List("add", what)                                     => added(what)
       case List("remove", name)                                  => changed(ProjectEditor.remove(_, name))
@@ -88,14 +92,14 @@ object Main:
         rest.filter(_ != "--check") match
           case Nil   => formatProject(isCheck = rest.nonEmpty)
           case files => format(files.map(Path.of(_)), isCheck = files.length < rest.length)
-      case List("run")                                           => withProject((_, source) => run(source, mode, others))
+      case List("run")                                           => withProject((_, source) => run(source, mode, others, own.contains("--memory")))
       case List("build")                                         => withProject(build(_, _, mode))
       case List("check") if mode == BuildMode.Development       => withModules(check)
       case List("test")                                          => testProject("", isSequential = false)
       case List("test", "--sequential")                          => testProject("", isSequential = true)
       case List("test", name)                                    => test(name, isSequential = false)
       case List("test", "--sequential", name)                    => test(name, isSequential = true)
-      case List("run", file)                                     => withSource(file)(run(_, mode, others))
+      case List("run", file)                                     => withSource(file)(run(_, mode, others, own.contains("--memory")))
       case List("build", file) =>
         withSource(file)(build(_, mode, Path.of(Path.of(file).getFileName.toString.stripSuffix(".jez")).toAbsolutePath))
       case List("check", file) if mode == BuildMode.Development =>
@@ -205,11 +209,11 @@ object Main:
         catch case e: IOException => failure(s"could not read ${Project.shown(file)}: $e")
   }
 
-  private def run(source: Source, mode: BuildMode, arguments: List[String]): Int =
+  private def run(source: Source, mode: BuildMode, arguments: List[String], checkMemory: Boolean): Int =
     val executable = Files.createTempFile("jez-run", "")
     executable.toFile.deleteOnExit() // also after Ctrl-C
     try
-      compile(source, mode, executable) match
+      compile(source, mode, executable, checkMemory) match
         case Left(errors) => failure(errors)
         case Right(())    => ProcessBuilder((executable.toString :: arguments)*).inheritIO().start().waitFor()
     finally Files.deleteIfExists(executable): Unit
@@ -269,8 +273,8 @@ object Main:
 
   private def finished(result: Either[String, Unit]): Int = result.fold(failure, _ => 0)
 
-  private def compile(source: Source, mode: BuildMode, executable: Path): Either[String, Unit] =
-    safely(Compiler().compile(source.name, source.text, mode, executable, source.packages, source.path))
+  private def compile(source: Source, mode: BuildMode, executable: Path, checkMemory: Boolean = false): Either[String, Unit] =
+    safely(Compiler(checkMemory = checkMemory).compile(source.name, source.text, mode, executable, source.packages, source.path))
 
   private def safely(action: => Either[String, Unit]): Either[String, Unit] =
     try action

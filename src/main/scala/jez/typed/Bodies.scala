@@ -3,6 +3,7 @@ package jez.typed
 import scala.annotation.tailrec
 import scala.collection.mutable
 
+import jez.core.Effect
 import jez.syntax
 import jez.syntax.{Definition, Modifier, ParamKind, Span, TextPiece, Variance}
 
@@ -203,8 +204,16 @@ private final class Bodies(
 
   /** Types code that stands on its own, such as a function's body. */
   def complete(expr: syntax.Expr, expected: Type, scope: Scope): Expr = expr match
-    case syntax.Expr.Name("_native") if typer.isLibrary => Expr.Native(expected)
+    case syntax.Expr.Name("_native") if typer.isLibrary => Expr.Native(expected, Set.empty)
+    case syntax.Expr.Call(syntax.Expr.Name("_native"), args) if typer.isLibrary => Expr.Native(expected, args.flatMap(effect).toSet)
     case _ => inference.completing(check(expr, expected, scope))
+
+  private def effect(arg: syntax.Argument): Option[Effect] =
+    val found = arg.value match
+      case syntax.Expr.Text(List(TextPiece.Characters(word))) => Effect.values.find(_.word == word)
+      case _                           => None
+    if found.isEmpty then errors.report(s"a function in C can only have ${Effect.values.map(one => s"'${one.word}'").mkString(", ")}", arg.value.span)
+    found
 
   /** Types a function with `@test`. What `given` and `when` define belongs to the whole function. */
   def testBody(body: syntax.Expr, result: Type, scope: Scope): Expr =
@@ -396,11 +405,31 @@ private final class Bodies(
     fits(tpe, general)
   }
 
-  /** Reports a `Future` whose result nothing can wait for. */
+  /** Reports a `Future` whose result nothing can wait for, and a changed copy that is lost. */
   private def notForgotten(value: Expr, span: Span): Expr =
     value.tpe.known match
       case Type.Data(DataType.Future, _) => invalid("nothing uses this Future. Give it a name, or wait for it with 'await()'", span)
-      case _                             => value
+      case _ =>
+        value match
+          case Expr.Call(function, _, Some(receiver), args, _) if !typer.isLibrary && isCopy(function, receiver.tpe.known, value.tpe.known, args) && !args.exists(arg => isBroken(arg.value)) =>
+            val kind = value.tpe.known match
+              case Type.Data(definition, _) => definition.name
+              case other                    => other.show
+            invalid(s"'${Bodies.shownName(function.name)}' gives a new $kind and leaves this one as it is, but nothing uses the result", span)
+          case _ => value
+
+  /** Whether an argument has an error itself, which is reported already. */
+  private def isBroken(value: Expr): Boolean = value match
+    case Expr.Invalid => true
+    case _            => isUnknown(value)
+
+  /** Whether a method of the library only makes another value of the same type. One that takes a function could do anything. */
+  private def isCopy(function: Signature, from: Type, to: Type, args: List[Argument]): Boolean =
+    function.isLibrary && !args.exists(_.value.tpe.known.isInstanceOf[Type.Function]) && ((from, to) match
+      case (Type.Data(DataType.Text, _), Type.String) => true
+      case (Type.Data(first, _), Type.Data(second, _)) if first eq second =>
+        first.isLibrary && (first.isRecord || first.isCollection || (first.isEnum && !(first eq DataType.Option) && !(first eq DataType.Result)))
+      case _ => false)
 
   private def dropped(expr: Expr): Expr = Expr.Block(List(Statement.Run(expr)), Expr.UnitValue)
 
@@ -1660,6 +1689,7 @@ private final class Bodies(
       case "_canShare" => Some(made(Operation.CanShare(typeArgs.get.head), Type.Bool))
       case "_share"  => Some(made(Operation.Share, Type.Unit, value(0)))
       case "_less"   => Some(made(Operation.Less, Type.Bool, value(0), value(1)))
+      case "_sameValue" => Some { val first = value(0); made(Operation.SameValue, Type.Bool, first, checked(1, first.tpe)) }
       case "_hash"   => Some(made(Operation.Hash, Type.Int, value(0)))
       case "_longHash" => Some(made(Operation.LongHash, Type.Long, value(0)))
       case "_hasRank" => Some(made(Operation.HasRank(typeArgs.get.head), Type.Bool))
@@ -1670,6 +1700,7 @@ private final class Bodies(
       case "_tooBig"    => Some(made(Operation.TooBig(typeArgs.get.head), Type.Unit))
       case "_convert"   => Some(Expr.Convert(value(0), typeArgs.get.head)(call.span))
       case "_rank"   => Some(made(Operation.Rank, Type.Long, value(0)))
+      case "_wrappingAdd" => Some { val first = value(0); made(Operation.WrappingAdd, first.tpe, first, checked(1, first.tpe)) }
       case "_add"    => Some { val first = value(0); made(Operation.Add, first.tpe, first, checked(1, first.tpe)) }
       case "_zero"   => Some(made(Operation.Zero, typeArgs.get.head))
       case "_stop"   => Some(made(Operation.Stop, Type.Unit, checked(0, Type.String)))

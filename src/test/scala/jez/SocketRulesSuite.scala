@@ -73,7 +73,7 @@ class SocketRulesSuite extends WorkerChecks, Certificates:
     """|server.get("/active") { () => "${active.use { a => a[0] }}" }
        |server.socket("/echo") { s =>
        |  active.use { a => a[0] += 1 }
-       |  s.messages.each(m => m match {
+       |  s.messages.foreach(m => m match {
        |    case Text(t)   => { s.send(t); () }
        |    case Binary(b) => { s.sendBytes(b); () }
        |  })

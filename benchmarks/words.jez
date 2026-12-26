@@ -1,4 +1,6 @@
 // Builds strings, goes through their characters, and keeps and compares them.
+import measure.rounds
+
 fn word(n: Int): String = {
   mt result = ""
   mt rest = n
@@ -28,4 +30,4 @@ fn round(): Int = {
   vowels(text) + text.size + smallest.size + same
 }
 
-fn main(): Unit = for (_ : 0 until 40) print(round())
+fn main(): Unit = rounds(_ => round())

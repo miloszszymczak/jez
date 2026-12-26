@@ -1,4 +1,6 @@
 // Finds primes in an array of Bools, and sorts numbers in an array.
+import measure.rounds
+
 fn primes(n: Int): Int = {
   vl isComposite = Array.fill(n + 1, false)
   mt count = 0
@@ -42,4 +44,4 @@ fn round(): Long = {
   sum
 }
 
-fn main(): Unit = for (_ : 0 until 40) print(round())
+fn main(): Unit = rounds(_ => round())

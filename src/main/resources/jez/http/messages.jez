@@ -30,15 +30,7 @@ record Headers(_pairs: Array[(String, String)]) extends _Collection[(String, Str
   fn isEmpty: Bool = _pairs.size == 0
   fn _toArray: Array[(String, String)] = _pairs
   fn _fresh: Array[(String, String)] = _copy(_pairs)
-  fn _write(name: String): Unit = {
-    printch("Headers(")
-    mt isFirst = true
-    for (pair : _pairs) {
-      if (isFirst) isFirst = false else printch(", ")
-      printch("${pair[0]}: ${pair[1]}")
-    }
-    printch(')')
-  }
+  fn _write(name: String): Unit = _writePairs(_pairs, name, ": ")
 
   // The first one with this name.
   fn get(name: String): String+ = {
@@ -47,6 +39,9 @@ record Headers(_pairs: Array[(String, String)]) extends _Collection[(String, Str
   }
   fn all(name: String): Vector[String] = Vector(for (pair : _pairs if _http_same_name(pair[0], name)) yield pair[1])
   fn contains(name: String): Bool = _indexOf(name) >= 0
+
+  // What the body is, such as 'text/html', without what stands behind it.
+  fn _kind: String = get("Content-Type").getOrElse("").split(";")[0].trim.toLowerCase
 
   fn _indexOf(name: String): Int = {
     mt i = 0
@@ -96,9 +91,9 @@ record Request(
   method: String,
   target: String,
   headers: Headers = Headers._create(),
-  body: Bytes = Vector(_room[Byte](0)),
-  params: Map[String, String] = Map(_newTable[String, String](0)),
-  notes: Map[String, String] = Map(_newTable[String, String](0)),
+  body: Bytes = Vector[Byte](),
+  params: Map[String, String] = Map[String, String](),
+  notes: Map[String, String] = Map[String, String](),
   remote: String = "",
   _parts: _Parts+ = None
 ) {
@@ -110,15 +105,20 @@ record Request(
   }
   fn _write(name: String): Unit = {
     printch("Request($method, $target, ")
-    headers._write("")
+    headers._write("Headers")
     printch(if (_parts.isEmpty) ", ${body.size} bytes)" else ", in parts)")
   }
 
   // The part before the '?' and behind the host, still with '%' for special characters.
   fn path: String = {
-    vl address = target.indexOf("?") match {
+    // A '#' doesn't belong into a request, but the program can have written one.
+    vl shown = target.indexOf("#") match {
       case Some(index) => target.take(index)
       case None        => target
+    }
+    vl address = shown.indexOf("?") match {
+      case Some(index) => shown.take(index)
+      case None        => shown
     }
     if (address.startsWith("/")) address
     else address.indexOf("://") match {
@@ -137,8 +137,13 @@ record Request(
 
   // All behind the '?', as it was sent.
   fn queryText: String = target.indexOf("?") match {
-    case Some(index) => target.drop(index + 1)
-    case None        => ""
+    case Some(index) =>
+      vl rest = target.drop(index + 1)
+      rest.indexOf("#") match {
+        case Some(end) => rest.take(end)
+        case None      => rest
+      }
+    case None => ""
   }
   fn queries: Vector[(String, String)] = {
     vl text = queryText
@@ -170,7 +175,7 @@ record Request(
   // The body from JSON. The error has all mistakes. A page of a stranger can make a
   // browser send a body here, but not with this 'Content-Type', so it has to be there.
   fn json[T: _Readable](strict: Bool = false): Result[T, HttpError] = {
-    vl kind = headers.get("Content-Type").getOrElse("").split(";")[0].trim.toLowerCase
+    vl kind = headers._kind
     if (kind != "application/json" && !(kind.startsWith("application/") && kind.endsWith("+json"))) Err(HttpError(415, "the body needs the 'Content-Type' application/json"))
     else body.toText match {
       case Err(_)   => Err(HttpError(400, "the body is not a text in UTF-8"))
@@ -193,11 +198,11 @@ record Request(
       Request(method, path, Headers._create("Content-Type" -> kind), _parts = Some(_Parts(stream)))
     // A value as JSON on each line.
     fn ofJsonStream[T: _Written](method: String, path: String, stream: Stream[T]): Request =
-      ofStream(method, path, stream.map(value => _jsonLines(Vector(Array.fill(1, value)))), "application/jsonl")
+      ofStream(method, path, stream.map(value => _jsonLines(Vector(_only(value)))), "application/jsonl")
   }
 }
 
-record Response(status: Int, headers: Headers = Headers._create(), body: Bytes = Vector(_room[Byte](0)), _stream: _Stream+ = None, _parts: _Parts+ = None) {
+record Response(status: Int, headers: Headers = Headers._create(), body: Bytes = Vector[Byte](), _stream: _Stream+ = None, _parts: _Parts+ = None) {
   // The only header with this name.
   fn withHeader(name: String, value: String): Response = Response(status, headers.updated(name, value), body, _stream, _parts)
   // Sends a cookie too, or tells the browser to forget one.
@@ -205,7 +210,7 @@ record Response(status: Int, headers: Headers = Headers._create(), body: Bytes =
   fn withoutCookie(name: String, path: String = "/"): Response = withCookie(Cookie(name, "", Some(Duration.zero), path))
   fn _write(name: String): Unit = {
     printch("Response($status, ")
-    headers._write("")
+    headers._write("Headers")
     printch(if (_stream.isEmpty && _parts.isEmpty) ", ${body.size} bytes)" else ", in parts)")
   }
 
@@ -237,19 +242,19 @@ record Response(status: Int, headers: Headers = Headers._create(), body: Bytes =
     fn ofJsonLines[T: _Written](values: Vector[T], status: Int = 200): Response = Response(status, Headers._create("Content-Type" -> "application/jsonl"), _jsonLines(values))
     // Server-sent events, for as long as 'work' goes on.
     fn events(work: EventSender => Unit): Response =
-      Response(200, Headers._create("Content-Type" -> "text/event-stream", "Cache-Control" -> "no-cache", "X-Accel-Buffering" -> "no"), Vector(_room[Byte](0)), Some(_Stream(out => work(EventSender(out)), -1L)))
+      Response(200, Headers._create("Content-Type" -> "text/event-stream", "Cache-Control" -> "no-cache", "X-Accel-Buffering" -> "no"), Vector[Byte](), Some(_Stream(out => work(EventSender(out)), -1L)))
     // The file, or 404. 'request' can ask for a part of it, or whether it has changed. Without
     // 'kind', the 'Content-Type' comes from the name.
     fn ofFile(path: String, request: Request = Request("GET", "/"), kind: String = ""): Response = _fileAnswer(path, request, kind)
     // An answer in parts, which 'work' sends. It only starts when the headers are out,
     // and the answer ends with it.
     fn inParts(kind: String, work: Sender => Unit, status: Int = 200): Response =
-      Response(status, Headers._create("Content-Type" -> kind), Vector(_room[Byte](0)), Some(_Stream(work, -1L)))
+      Response(status, Headers._create("Content-Type" -> kind), Vector[Byte](), Some(_Stream(work, -1L)))
     // The same with a stream. If that ends with an error, the connection breaks off, so
     // that the client doesn't take the part that it has for all of it.
     fn ofStream(stream: Stream[Bytes], kind: String = "application/octet-stream", status: Int = 200): Response = inParts(kind, out => _sendStream(stream, out), status)
     // A value as JSON on each line.
-    fn ofJsonStream[T: _Written](stream: Stream[T], status: Int = 200): Response = ofStream(stream.map(value => _jsonLines(Vector(Array.fill(1, value)))), "application/jsonl", status)
+    fn ofJsonStream[T: _Written](stream: Stream[T], status: Int = 200): Response = ofStream(stream.map(value => _jsonLines(Vector(_only(value)))), "application/jsonl", status)
     fn ofEvents(stream: Stream[Event]): Response = {
       vl start = events(out => ())
       Response(200, start.headers, start.body, Some(_Stream(out => _sendStream(stream.map(event => _eventText(event).toBytes), out), -1L)))
@@ -270,7 +275,7 @@ class Sender(vl _give: Bytes => Bool) {
   fn isOpen: Bool = _isOpen
   fn send(text: String): Bool = sendBytes(text.toBytes)
   // A value as JSON on a line of its own, for 'application/jsonl'.
-  fn sendJson[T: _Written](value: T): Bool = sendBytes(_jsonLines(Vector(Array.fill(1, value))))
+  fn sendJson[T: _Written](value: T): Bool = sendBytes(_jsonLines(Vector(_only(value))))
   fn sendBytes(bytes: Bytes): Bool = {
     if (_isOpen) {
       _isOpen = _give(bytes)
@@ -312,7 +317,6 @@ fn _http_end(bytes: Array[Byte], start: Int, from: Int, end: Int): Int = _native
 fn _http_has_line(bytes: Array[Byte], start: Int, end: Int): Bool = _native
 fn _http_head(bytes: Array[Byte], start: Int, end: Int, isRequest: Bool, most: Int, result: Array[Long]): Int = _native
 fn _http_chunks(state: Array[Long], from: Array[Byte], at: Int, end: Int, result: Array[Byte], most: Long): Int = _native
-fn _http_copy(from: Array[Byte], start: Int, end: Int, to: Array[Byte], at: Int): Unit = _native
 fn _http_copy_text(from: String, to: Array[Byte], at: Int): Unit = _native
 fn _http_text(from: Array[Byte], start: Int, end: Int): String = _native
 fn _http_is_token(text: String): Bool = _native

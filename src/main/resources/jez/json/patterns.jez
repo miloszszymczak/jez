@@ -382,4 +382,4 @@ fn _categoriesOf(name: String): Int = name match {
   case _                                 => 0
 }
 
-fn _json_matches(program: Array[Int], text: String, isWhole: Bool): Bool = _native
+fn _json_matches(program: Array[Int], text: String, isWhole: Bool): Bool = _native("local")

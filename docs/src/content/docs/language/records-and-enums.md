@@ -313,7 +313,6 @@ fn describe(words: Vector[String]): String = words match {
   case Vector("help")         => "help"
   case Vector("add", name)    => "add $name"
   case Vector(first, others*) => "$first and ${others.size} more"
-  case _                      => ""
 }
 
 fn main(): Unit =

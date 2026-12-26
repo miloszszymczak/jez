@@ -80,7 +80,7 @@ private final class Lexer(source: String, base: Int, recovery: Option[Recovery])
     tokenStartsLine = startsLine
     val kind =
       if atEnd then End
-      else if peek().isDigit then number()
+      else if isDecimal(peek()) then number()
       else if source.startsWith("\"\"\"", offset) then multiLineText()
       else if peek() == '"' then singleLineText()
       else if peek() == '\'' then character()
@@ -135,6 +135,10 @@ private final class Lexer(source: String, base: Int, recovery: Option[Recovery])
     offset += 1
     Identifier(name)
 
+  /** Such as an accent of its own. The same name could be written with it and without, so names only have whole letters. */
+  private def isMark(c: Int): Boolean =
+    Set(java.lang.Character.NON_SPACING_MARK, java.lang.Character.COMBINING_SPACING_MARK, java.lang.Character.ENCLOSING_MARK)(java.lang.Character.getType(c).toByte)
+
   private def startsName(at: Int): Boolean =
     at < source.length && {
       val c = source.codePointAt(at)
@@ -150,12 +154,14 @@ private final class Lexer(source: String, base: Int, recovery: Option[Recovery])
     do offset += java.lang.Character.charCount(source.codePointAt(offset))
     source.substring(start, offset)
 
-  /** Reads digits, which may have `_` between them. */
+  /** Reads digits, which may have one `_` between two of them. Only those of ASCII count. */
   private def digits(isDigit: Char => Boolean): String =
     val start = offset
     while isDigit(peek()) || offset > start && peek() == '_' do offset += 1
     if offset == start then fail("expected a digit from 0 to 9", place(start, start + 1))
     if source.charAt(offset - 1) == '_' then fail("a number can't end with '_'", place(offset - 1, offset))
+    val twice = source.indexOf("__", start)
+    if twice >= 0 && twice < offset then fail("a number can only have one '_' between two digits", place(twice, twice + 2))
     source.substring(start, offset).replace("_", "")
 
   private def isDecimal(c: Char): Boolean = c >= '0' && c <= '9'
@@ -215,6 +221,8 @@ private final class Lexer(source: String, base: Int, recovery: Option[Recovery])
         val here = place(offset, offset + 1)
         peek() match
           case '`' => quotedName()
+          case _ if isMark(source.codePointAt(offset)) =>
+            fail(f"a name can't have a mark that belongs to the letter before it (U+${source.codePointAt(offset)}%04X). Write both as one character, such as 'é'", here)
           case _   => fail(s"unexpected character '${java.lang.Character.toString(source.codePointAt(offset))}'", here)
 
   // Strings

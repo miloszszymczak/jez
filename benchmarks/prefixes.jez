@@ -1,5 +1,6 @@
 // Completes words, and finds the rule with the longest prefix of a path.
 import jez.collections.PrefixMap
+import measure.rounds
 
 fn round(seed: Int): Long = {
   mt words = PrefixMap[Int]()
@@ -22,4 +23,4 @@ fn round(seed: Int): Long = {
   sum
 }
 
-fn main(): Unit = for (i : 0 until 40) print(round(i))
+fn main(): Unit = rounds(i => round(i))

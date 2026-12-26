@@ -128,3 +128,11 @@ class RandomSuite extends ProgramChecks:
       val outcome = run(program(s"print($receiver.$code)"), BuildMode.Release)
       assertEquals((outcome.status, outcome.output, outcome.errors.linesIterator.next()), (1, "", s"test.jez:3:7: $message"), code)
   }
+
+  test("a small sample is the start of a shuffle, like a large one") {
+    val source = program(
+      """|vl items = (0 until 1000).toVector
+         |print((0 until 200).toVector.count(count => Random(count.toLong).sample(items, count) != Random(count.toLong).shuffled(items).take(count)))""".stripMargin
+    )
+    for mode <- BuildMode.values do assertEquals(run(source, mode), Outcome(0, "0\n", ""))
+  }

@@ -197,3 +197,17 @@ class ResultSuite extends ProgramChecks:
       |}
       |""".stripMargin
   )("None", "None", "None", "None", "None", "Some(start<2>0<3><2>1<3><3>0<4><3>1<4>kept 2)")
+
+  testProgram(
+    "the methods of results that look at the value",
+    """fn main(): Unit = {
+      |  vl ok: Result[Int, String] = Ok(1)
+      |  vl err: Result[Int, String] = Err("e")
+      |  ok.foreach(x => print(x))
+      |  err.foreach(x => print(x))
+      |  print(ok.orElse({ print("not needed"); Ok(2) }))
+      |  print(err.orElse({ print("needed"); Ok(2) }))
+      |  print("${ok.exists(_ == 1)} ${err.exists(_ == 1)} ${ok.forall(_ == 2)} ${err.forall(_ == 2)} ${ok.contains(1)} ${err.contains(1)}")
+      |}
+      |""".stripMargin
+  )("1", "Ok(1)", "needed", "Ok(2)", "true false false true true false")

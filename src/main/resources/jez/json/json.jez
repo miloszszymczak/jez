@@ -1,11 +1,14 @@
 // The package 'jez.json'.
 
+import jez.io.File
+
 enum Json {
   case Null
   case Bool(value: Bool)
   case Whole(value: Long)
   case Decimal(value: Double)
-  case Number(digits: String)
+  // A number that neither of them can hold exactly. 'Json.number' makes one from a text.
+  case Number(digits: JsonDigits)
   case Text(value: String)
   case List(items: Vector[Json])
   case Object(fields: Vector[(String, Json)])
@@ -13,20 +16,12 @@ enum Json {
   case Missing(path: String)
 
   object {
-    fn parse(text: String, lastWins: Bool = false, limits: JsonLimits = JsonLimits()): Result[Json, JsonError] = {
-      _tooLong(_text_bytes(text), limits) match {
-        case Some(error) => Err(error)
-        case None => {
-          vl reader = _fullBytes(_json_size())
-          _json_open(reader, text, limits.depth, false, lastWins)
-          vl value = _readAny(reader, Array.fill(256, ""))
-          vl result = if (_json_finish(reader)) Ok(value) else Err(_jsonError(reader))
-          // The reader has the address of the text, which must live until here.
-          _json_keep_input(text)
-          result
-        }
-      }
-    }
+    // The number that a text such as "12345678901234567890" stands for. Any other text is a mistake.
+    fn number(digits: String): Result[Json, JsonError] =
+      if (_json_is_number(digits)) Json.parse(digits) else Err(JsonError("'$digits' is not a number of JSON", "", 0, 0))
+
+    fn parse(text: String, lastWins: Bool = false, limits: JsonLimits = JsonLimits()): Result[Json, JsonError] =
+      Json.read[Json](text, false, lastWins, limits)
 
     // Reads a value of any type that has a form in JSON. An unknown field is a mistake if 'strict' is true.
     fn read[T: _Readable](
@@ -34,7 +29,21 @@ enum Json {
       strict: Bool = false,
       lastWins: Bool = false,
       limits: JsonLimits = JsonLimits()
-    ): Result[T, JsonError] = _readAll[T](text, strict, lastWins, limits)
+    ): Result[T, JsonError] = _tooLong(_text_bytes(text), limits) match {
+      case Some(error) => Err(error)
+      case None        => _readAll[T](text, _Reading(limits.depth, strict, lastWins))
+    }
+
+    // The same for a file.
+    fn load[T: _Readable](
+      path: String,
+      strict: Bool = false,
+      lastWins: Bool = false,
+      limits: JsonLimits = JsonLimits()
+    ): Result[T, JsonError] = File(path).readBytes() match {
+      case Ok(bytes)  => Json.readBytes[T](bytes, strict, lastWins, limits)
+      case Err(error) => Err(JsonError(error.message, "", 0, 0))
+    }
 
     // The same for bytes, which have to be a text in UTF-8.
     fn parseBytes(bytes: Bytes, lastWins: Bool = false, limits: JsonLimits = JsonLimits()): Result[Json, JsonError] =
@@ -51,7 +60,7 @@ enum Json {
         vl array = bytes._toArray
         vl reader = _fullBytes(_json_size())
         _json_open_bytes(reader, array, limits.depth, strict, lastWins)
-        vl result = _readOpened[T](reader)
+        vl result = _readOpened[T](reader, _jsonError)
         _json_keep_bytes(array)
         result
       }
@@ -63,7 +72,13 @@ enum Json {
       strict: Bool = false,
       lastWins: Bool = false,
       limits: JsonLimits = JsonLimits()
-    ): Result[T, Vector[JsonError]] = Json.read[T](text, strict, lastWins, limits).mapErr(first => _allMistakes[T](text, strict, lastWins, limits, first))
+    ): Result[T, Vector[JsonError]] = _tooLong(_text_bytes(text), limits) match {
+      case Some(error) => Err(Vector(_only(error)))
+      case None => {
+        vl how = _Reading(limits.depth, strict, lastWins)
+        _readAll[T](text, how).mapErr(first => _allMistakes[T](text, how, first))
+      }
+    }
 
     // The schema for the JSON of a type.
     fn schemaOf[T: _Readable]: Json = Json.parse(_schemaJson[T]()).getOrElse(Json.Null)
@@ -135,7 +150,7 @@ enum Json {
     case Whole(value)      => _json_put_whole(value)
     case Decimal(value) =>
       if (value - value != 0.0 && _json_is_exact()) _stop("a JSON number must be finite") else _json_put_decimal(value)
-    case Number(digits) => _json_put_raw(digits)
+    case Number(digits) => _json_put_raw(digits._text)
     case Text(value)    => _json_put_text(value)
     case List(items) => {
       _json_put_raw("[")
@@ -155,6 +170,11 @@ enum Json {
       _json_put_raw("}")
     }
   }
+}
+
+// The digits of a number, which are surely right. They print as they are.
+record JsonDigits(_text: String) {
+  fn _write(name: String): Unit = printch(_text)
 }
 
 record JsonLimits(depth: Int = 128, bytes: Int = 2147483647)
@@ -184,7 +204,7 @@ fn _readAny(r: Array[Byte], seen: Array[String]): Json = _json_peek(r) match {
   case _ => _json_number(r) match {
     case 1 => Json.Whole(_json_last_whole(r))
     case 2 => Json.Decimal(_json_last_decimal(r))
-    case 3 => Json.Number(_json_last_digits(r))
+    case 3 => Json.Number(JsonDigits(_json_last_digits(r)))
     case _ => Json.Null
   }
 }
@@ -240,55 +260,56 @@ private fn _readObject(r: Array[Byte], seen: Array[String]): Json = {
   Json.Object(Vector(if (_json_field_capacity(fields) == fields.size) fields else _copy(fields)))
 }
 
-fn _json_size(): Int = _native
-fn _json_open(r: Array[Byte], text: String, depth: Int, strict: Bool, lastWins: Bool): Unit = _native
-fn _json_open_bytes(r: Array[Byte], bytes: Array[Byte], depth: Int, strict: Bool, lastWins: Bool): Unit = _native
-fn _json_peek(r: Array[Byte]): Int = _native
-fn _json_begin(r: Array[Byte], opening: Int): Bool = _native
-fn _json_item(r: Array[Byte]): Bool = _native
-fn _json_field(r: Array[Byte], names: String, expected: Int): Int = _native
-fn _json_has_key(r: Array[Byte]): Bool = _native
-fn _json_key(r: Array[Byte]): String = _native
-fn _json_shared_key(r: Array[Byte], seen: Array[String]): String = _native
-fn _json_null(r: Array[Byte]): Bool = _native
-fn _json_boolean(r: Array[Byte]): Bool = _native
-fn _json_text(r: Array[Byte]): String = _native
-fn _json_whole(r: Array[Byte], bits: Int): Long = _native
-fn _json_decimal(r: Array[Byte]): Double = _native
-fn _json_exact(r: Array[Byte]): String = _native
-fn _json_single(r: Array[Byte]): Float = _native
-fn _json_number(r: Array[Byte]): Int = _native
-fn _json_last_whole(r: Array[Byte]): Long = _native
-fn _json_last_decimal(r: Array[Byte]): Double = _native
-fn _json_last_digits(r: Array[Byte]): String = _native
-fn _json_skip(r: Array[Byte]): Unit = _native
-fn _json_fail(r: Array[Byte], reason: String): Unit = _native
-fn _json_finish(r: Array[Byte]): Bool = _native
-fn _json_failed(r: Array[Byte]): Bool = _native
-fn _json_reason(r: Array[Byte]): String = _native
-fn _json_path(r: Array[Byte]): String = _native
-fn _json_line(r: Array[Byte]): Int = _native
-fn _json_column(r: Array[Byte]): Int = _native
-fn _json_put_raw(text: String): Unit = _native
-fn _json_put_text(text: String): Unit = _native
-fn _json_put_whole(value: Long): Unit = _native
-fn _json_put_decimal(value: Double): Unit = _native
-fn _json_put_single(value: Float): Unit = _native
-fn _json_pretty(text: String): String = _native
+fn _json_size(): Int = _native("local")
+fn _json_open(r: Array[Byte], text: String, depth: Int, strict: Bool, lastWins: Bool): Unit = _native("local")
+fn _json_open_bytes(r: Array[Byte], bytes: Array[Byte], depth: Int, strict: Bool, lastWins: Bool): Unit = _native("local")
+fn _json_peek(r: Array[Byte]): Int = _native("local")
+fn _json_begin(r: Array[Byte], opening: Int): Bool = _native("local")
+fn _json_item(r: Array[Byte]): Bool = _native("local")
+fn _json_field(r: Array[Byte], names: String, expected: Int): Int = _native("local")
+fn _json_has_key(r: Array[Byte]): Bool = _native("local")
+fn _json_key(r: Array[Byte]): String = _native("local")
+fn _json_shared_key(r: Array[Byte], seen: Array[String]): String = _native("local")
+fn _json_null(r: Array[Byte]): Bool = _native("local")
+fn _json_boolean(r: Array[Byte]): Bool = _native("local")
+fn _json_text(r: Array[Byte]): String = _native("local")
+fn _json_whole(r: Array[Byte], bits: Int): Long = _native("local")
+fn _json_decimal(r: Array[Byte]): Double = _native("local")
+fn _json_exact(r: Array[Byte]): String = _native("local")
+fn _json_single(r: Array[Byte]): Float = _native("local")
+fn _json_number(r: Array[Byte]): Int = _native("local")
+fn _json_last_whole(r: Array[Byte]): Long = _native("local")
+fn _json_last_decimal(r: Array[Byte]): Double = _native("local")
+fn _json_is_number(text: String): Bool = _native("local")
+fn _json_last_digits(r: Array[Byte]): String = _native("local")
+fn _json_skip(r: Array[Byte]): Unit = _native("local")
+fn _json_fail(r: Array[Byte], reason: String): Unit = _native("local")
+fn _json_finish(r: Array[Byte]): Bool = _native("local")
+fn _json_failed(r: Array[Byte]): Bool = _native("local")
+fn _json_reason(r: Array[Byte]): String = _native("local")
+fn _json_path(r: Array[Byte]): String = _native("local")
+fn _json_line(r: Array[Byte]): Int = _native("local")
+fn _json_column(r: Array[Byte]): Int = _native("local")
+fn _json_put_raw(text: String): Unit = _native("local")
+fn _json_put_text(text: String): Unit = _native("local")
+fn _json_put_whole(value: Long): Unit = _native("local")
+fn _json_put_decimal(value: Double): Unit = _native("local")
+fn _json_put_single(value: Float): Unit = _native("local")
+fn _json_pretty(text: String): String = _native("local")
 
-fn _json_key_hash(r: Array[Byte]): Int = _native
-fn _json_put_member(key: String, comma: Bool): Unit = _native
-fn _json_start(): Unit = _native
-fn _json_start_special(): Unit = _native
-fn _json_is_exact(): Bool = _native
-fn _json_allow_special(r: Array[Byte]): Unit = _native
-fn _json_place(r: Array[Byte]): Int = _native
-fn _json_allow_lenient(r: Array[Byte]): Unit = _native
-fn _json_is_lenient(r: Array[Byte]): Bool = _native
-fn _json_length(text: String, isPeriod: Bool): String = _native
-fn _json_done(): String = _native
-fn _json_written(): Int = _native
-fn _json_done_bytes(to: Array[Byte]): Unit = _native
-fn _json_item_capacity(items: Array[Json]): Int = _native
-fn _json_field_capacity(fields: Array[(String, Json)]): Int = _native
-fn _json_keep_input(text: String): Unit = _native
+fn _json_key_hash(r: Array[Byte]): Int = _native("local")
+fn _json_put_member(key: String, comma: Bool): Unit = _native("local")
+fn _json_start(): Unit = _native("local")
+fn _json_start_special(): Unit = _native("local")
+fn _json_is_exact(): Bool = _native("local")
+fn _json_allow_special(r: Array[Byte]): Unit = _native("local")
+fn _json_place(r: Array[Byte]): Int = _native("local")
+fn _json_allow_lenient(r: Array[Byte]): Unit = _native("local")
+fn _json_is_lenient(r: Array[Byte]): Bool = _native("local")
+fn _json_length(text: String, isPeriod: Bool): String = _native("local")
+fn _json_done(): String = _native("local")
+fn _json_written(): Int = _native("local")
+fn _json_done_bytes(to: Array[Byte]): Unit = _native("local")
+fn _json_item_capacity(items: Array[Json]): Int = _native("local")
+fn _json_field_capacity(fields: Array[(String, Json)]): Int = _native("local")
+fn _json_keep_input(text: String): Unit = _native("local")

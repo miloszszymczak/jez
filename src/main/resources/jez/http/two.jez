@@ -46,18 +46,12 @@ class _TwoStream(vl id: Int, vl method: String, mt window: Long, mt room: Long) 
 
   // For a body that something reads while it arrives: who waits for more of it, and how much there was.
   mt isStreamed = false
-  mt reader: Array[Long]+ = None
+  vl reader = _Waiter()
   mt total = 0L
   mt arrived = Stopwatch()
-  fn wakeReader(): Unit = reader match {
-    case Some(waiting) =>
-      reader = None
-      _future_finish(waiting)
-    case None => ()
-  }
 
   // What goes out: the rest of 'out', and nothing after that if 'isLast'.
-  mt out: Bytes = Vector(_room[Byte](0))
+  mt out: Bytes = Vector[Byte]()
   mt at = 0
   mt isLast = false
   mt isSent = false
@@ -66,24 +60,18 @@ class _TwoStream(vl id: Int, vl method: String, mt window: Long, mt room: Long) 
 
   // Who waits for this, and what went wrong. If the server hasn't looked at a
   // request, a client can send it again.
-  mt signal: Array[Long]+ = None
+  vl waiting = _Waiter()
   mt error: HttpError+ = None
   mt isUnseen = false
 
-  fn wake(): Unit = signal match {
-    case Some(waiting) =>
-      signal = None
-      _future_finish(waiting)
-    case None => ()
-  }
   fn take(from: Array[Byte], start: Int, end: Int): Unit = {
     vl more = end - start
     if (size + more > body.size) {
       vl larger = _fullBytes(if (size == 0) more else (size + more) * 2)
-      _http_copy(body, 0, size, larger, 0)
+      _bytes_copy(body, 0, size, larger, 0)
       body = larger
     }
-    _http_copy(from, start, end, body, size)
+    _bytes_copy(from, start, end, body, size)
     size += more
   }
   fn whole: Bytes = {
@@ -91,7 +79,7 @@ class _TwoStream(vl id: Int, vl method: String, mt window: Long, mt room: Long) 
     body = _room[Byte](0)
     if (all.size != size) {
       vl fitting = _fullBytes(size)
-      _http_copy(all, 0, size, fitting, 0)
+      _bytes_copy(all, 0, size, fitting, 0)
       all = fitting
     }
     Vector(all)
@@ -101,30 +89,25 @@ class _TwoStream(vl id: Int, vl method: String, mt window: Long, mt room: Long) 
 record _Piece(bytes: Array[Byte], start: Int, end: Int)
 
 class _TwoState(vl isServer: Bool, vl bodySize: Long) {
-  mt streams = MtMap(_newTable[Int, _TwoStream](0))
-  mt control = _room[Bytes](0)        // frames that go out before all others
-  mt ready = MtVector(_room[Int](0))  // streams that have something to send
+  mt streams = MtMap[Int, _TwoStream]()
+  mt control = _room[Bytes](0)  // frames that go out before all others
+  mt ready = MtVector[Int]()    // streams that have something to send
   mt window = 65535L
   mt firstWindow = 65535L
   mt most = 100
   mt room = _allRoom
-  mt held = 0L                        // bytes of bodies in all streams
-  mt last = 0                         // the newest stream of the other side
+  mt held = 0L                  // bytes of bodies in all streams
+  mt last = 0                   // the newest stream of the other side
   mt next = 1
-  mt ended = MtVector(_room[Int](0))  // streams whose work is done
+  mt ended = MtVector[Int]()    // streams whose work is done
   mt idle = Stopwatch()
   mt isBusy = false
-  mt isEnding = false                 // No new streams.
-  mt isOver = false                   // Nothing at all after what is in 'control'.
+  mt isEnding = false           // No new streams.
+  mt isOver = false             // Nothing at all after what is in 'control'.
   mt problem = HttpError(0, "the server has closed the connection")
-  mt signal: Array[Long]+ = None      // of the one that writes
+  vl writer = _Waiter()
 
-  fn wake(): Unit = signal match {
-    case Some(waiting) =>
-      signal = None
-      _future_finish(waiting)
-    case None => ()
-  }
+  fn wake(): Unit = writer._wake()
   fn put(frame: Bytes): Unit = {
     _push(control, frame)
     wake()
@@ -141,8 +124,8 @@ class _TwoState(vl isServer: Bool, vl bodySize: Long) {
   fn drop(stream: _TwoStream): Unit = {
     streams.remove(stream.id)
     held -= stream.size.toLong
-    stream.wake()
-    stream.wakeReader()
+    stream.waiting._wake()
+    stream.reader._wake()
     if (streams.isEmpty) idle = Stopwatch()
     allow()
   }
@@ -156,7 +139,7 @@ class _TwoState(vl isServer: Bool, vl bodySize: Long) {
     else {
       if (stream.error.isEmpty) stream.error = Some(error)
       stream.isSent = true
-      stream.wake()
+      stream.waiting._wake()
     }
   // Ends everything after an error of the whole connection.
   fn break(code: Int, message: String): Unit = if (!isOver) {
@@ -208,7 +191,7 @@ class _TwoState(vl isServer: Bool, vl bodySize: Long) {
     for (frame : control) _push(pieces, _Piece(frame._toArray, 0, frame.size))
     control = _room[Bytes](0)
     mt left = 65536L
-    mt stuck = MtVector(_room[Int](0))
+    mt stuck = MtVector[Int]()
     while (!ready.isEmpty && left > 0L) {
       vl id = ready.removeAt(0)
       streams.get(id) match {
@@ -234,9 +217,9 @@ class _TwoState(vl isServer: Bool, vl bodySize: Long) {
             if (stream.at < stream.out.size) ready.add(id)
             else {
               stream.isReady = false
-              stream.out = Vector(_room[Byte](0))
+              stream.out = Vector[Byte]()
               stream.at = 0
-              if (ends) sent(stream) else stream.wake()
+              if (ends) sent(stream) else stream.waiting._wake()
             }
           }
         case _ => ()
@@ -334,7 +317,7 @@ class _Two(vl connection: Connection, vl limits: HttpLimits, vl isServer: Bool) 
             Some(_Item(part))
           } else if (stream.isRead) Some(_Over(None))
           else {
-            stream.reader = Some(signal)
+            stream.reader._signal = Some(signal)
             stream.arrived = Stopwatch()
             None
           }
@@ -353,7 +336,7 @@ class _Two(vl connection: Connection, vl limits: HttpLimits, vl isServer: Bool) 
         case None => Some(false)
         case Some(stream) =>
           if (stream.at < stream.out.size) {
-            stream.signal = Some(signal)
+            stream.waiting._signal = Some(signal)
             None
           } else {
             if (bytes.size > 0) {
@@ -416,7 +399,7 @@ class _Two(vl connection: Connection, vl limits: HttpLimits, vl isServer: Bool) 
                   s.reset(stream, _cancelled, HttpError(0, ""))
                   Some(_TwoAnswer(Err(HttpError(504, "the answer took too long")), false))
                 } else {
-                  stream.signal = Some(signal)
+                  stream.waiting._signal = Some(signal)
                   None
                 }
             }
@@ -467,7 +450,7 @@ class _Two(vl connection: Connection, vl limits: HttpLimits, vl isServer: Bool) 
       vl (pieces, isOver) = _state.use { s =>
         if (isServer && !s.isEnding && connection._shouldEnd) s.retire()
         vl found = s.collect()
-        if (found.size == 0 && !s.isOver) s.signal = Some(signal)
+        if (found.size == 0 && !s.isOver) s.writer._signal = Some(signal)
         (Vector(found), s.isOver)
       }
       if (!pieces.isEmpty) {
@@ -502,7 +485,7 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
   private mt at = 0
   private mt end = bytes.size
   private vl table = _fullTable()
-  private mt running = MtMap(_newTable[Int, Future[Unit]](0))
+  private mt running = MtMap[Int, Future[Unit]]()
   private mt resets = 0
   private mt lastLook = Stopwatch()
   private mt needsStart = two.isServer
@@ -564,8 +547,8 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
         if (kept == 0) bytes = found._toArray
         else {
           vl all = _fullBytes(kept + found.size)
-          _http_copy(bytes, at, end, all, 0)
-          _http_copy(found._toArray, 0, found.size, all, kept)
+          _bytes_copy(bytes, at, end, all, 0)
+          _bytes_copy(found._toArray, 0, found.size, all, kept)
           bytes = all
         }
         at = 0
@@ -594,7 +577,7 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
       for (stream : s.streams.values.toVector) {
         if (stream.at < stream.out.size && stream.progress.elapsed >= timeout) s.reset(stream, _cancelled, HttpError(504, "the server took too long"))
         else if (stream.isStreamed) {
-          if (!stream.isRead && !stream.reader.isEmpty && stream.arrived.elapsed >= limits.idle) s.reset(stream, _cancelled, HttpError(408, "nothing more came in time"))
+          if (!stream.isRead && stream.reader._signal.nonEmpty && stream.arrived.elapsed >= limits.idle) s.reset(stream, _cancelled, HttpError(408, "nothing more came in time"))
         }
         else if (s.isServer && !stream.isRead && !stream.isLast && stream.since.elapsed >= limits.bodyTime) _push(found, stream.id)
         else stream.limit match {
@@ -613,7 +596,7 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
   private fn clean(): Unit = {
     vl ended = two._state.use { s =>
       vl all = s.ended.toVector
-      s.ended = MtVector(_room[Int](0))
+      s.ended = MtVector[Int]()
       all
     }
     for (id : ended) {
@@ -652,8 +635,8 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
         if (size != 8) break(_wrongSize, "a frame has a wrong size")
         else if (flags % 2 == 0) {
           vl all = _fullBytes(17)
-          _http_copy(_frameHead(8, 6, 1, 0), 0, 9, all, 0)
-          _http_copy(bytes, start, end, all, 9)
+          _bytes_copy(_frameHead(8, 6, 1, 0), 0, 9, all, 0)
+          _bytes_copy(bytes, start, end, all, 9)
           reply(Vector(all))
         }
       case 7 =>
@@ -706,8 +689,8 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
     if (kept + end - start > two.limits.headSize + _frameRoom || blockParts > 16 + two.limits.headSize / 1024) break(_tooMuch, "the headers are too large")
     else {
       vl all = _fullBytes(kept + end - start)
-      _http_copy(block, 0, kept, all, 0)
-      _http_copy(bytes, start, end, all, kept)
+      _bytes_copy(block, 0, kept, all, 0)
+      _bytes_copy(bytes, start, end, all, kept)
       block = all
     }
   }
@@ -831,7 +814,7 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
               stream.take(from_, from, to)
               s.held += (to - from).toLong
               stream.total += (to - from).toLong
-              if (stream.size > 0) stream.wakeReader()
+              if (stream.size > 0) stream.reader._wake()
               if (ends) -1
               else {
                 if (stream.owed >= (if (s.isServer) _serverRoom else _clientRoom) / 2L) s.allow()
@@ -883,7 +866,7 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
     vl method = if (isRight) _http2_text(0) else "GET"
     vl length = if (isRight) _http2_number(9) else -1L
     vl expects = isRight && _http2_number(10) != 0L
-    vl made = if (isRight) Some(Request(method, _http2_text(6), _requestHeaders(count), Vector(_room[Byte](0)), Map(_newTable[String, String](0)), Map(_newTable[String, String](0)), two.connection.remote.host)) else None
+    vl made = if (isRight) Some(Request(method, _http2_text(6), _requestHeaders(count), Vector[Byte](), Map[String, String](), Map[String, String](), two.connection.remote.host)) else None
     vl connection = two.connection
     vl isTaken = two._state.use { s =>
       if (s.isOver || s.isEnding) false
@@ -966,7 +949,7 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
           None
         } else {
           stream.isRead = true
-          stream.wakeReader()
+          stream.reader._wake()
           if (stream.isStreamed) None
           else if (s.isServer) stream.request.map(r => Request(r.method, r.target, r.headers, stream.whole, r.params, r.notes, r.remote))
           else {
@@ -974,7 +957,7 @@ class _TwoReader(vl two: _Two, mt bytes: Array[Byte], vl answer: Request => Resp
               stream.isSent = true
               s.put(_frame(3, 0, stream.id, 4, _cancelled.toLong))
             }
-            stream.wake()
+            stream.waiting._wake()
             None
           }
         }
@@ -1040,7 +1023,7 @@ private fn _setNumber(bytes: Array[Byte], at: Int, size: Int, number: Long): Uni
 // A frame with one number of this size.
 private fn _frame(kind: Int, flags: Int, stream: Int, size: Int, number: Long): Bytes = {
   vl result = _fullBytes(9 + size)
-  _http_copy(_frameHead(size, kind, flags, stream), 0, 9, result, 0)
+  _bytes_copy(_frameHead(size, kind, flags, stream), 0, 9, result, 0)
   _setNumber(result, 9, size, number)
   Vector(result)
 }
@@ -1048,7 +1031,7 @@ private fn _frame(kind: Int, flags: Int, stream: Int, size: Int, number: Long): 
 // No pushes, this many streams, and this much room for each.
 private fn _settings(room: Long): Bytes = {
   vl result = _fullBytes(27)
-  _http_copy(_frameHead(18, 4, 0, 0), 0, 9, result, 0)
+  _bytes_copy(_frameHead(18, 4, 0, 0), 0, 9, result, 0)
   _setNumber(result, 9, 2, 2L)
   _setNumber(result, 11, 4, 0L)
   _setNumber(result, 15, 2, 3L)
@@ -1066,7 +1049,7 @@ private fn _joinedPieces(pieces: Array[_Piece]): Bytes =
     vl result = _fullBytes(size)
     mt at = 0
     for (piece : pieces) {
-      _http_copy(piece.bytes, piece.start, piece.end, result, at)
+      _bytes_copy(piece.bytes, piece.start, piece.end, result, at)
       at += piece.end - piece.start
     }
     Vector(result)

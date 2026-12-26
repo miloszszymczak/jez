@@ -155,7 +155,7 @@ class NumberSuite extends ProgramChecks:
     "test.jez:17:9: '+' needs the same type on both sides, but has Double and Float. Convert one of them, for example with '.toDouble'",
     "test.jez:18:9: 'sum' doesn't work here, because Half only stores numbers. Use 'map(_.toFloat)' first",
     "test.jez:19:9: this needs a whole number, not Double",
-    "test.jez:20:9: 'Avro' has no 'write'",
+    "test.jez:20:9: Avro has no member 'write'",
     "test.jez:21:17: a Half is not exact. Convert it with '.toDecimal'"
   )
 

@@ -5,7 +5,7 @@
 // each type, in 'SqlCode.scala'. That code calls many functions here. Rows are read
 // from the bytes that have arrived, by 'postgres.c', without values in between.
 
-import jez.json.{JsonLimits, _json_done, _json_start, _readAll}
+import jez.json.{_Reading, _json_done, _json_start, _readAll}
 import jez.stream.{Stream, _Next, _Item, _Over}
 import jez.time.*
 
@@ -111,6 +111,7 @@ enum SqlProblem {
   case Check
   case Conflict    // Two transactions were in each other's way. The same one can work now.
   case WrongType   // The rows don't fit the type in the program.
+  case Unknown     // The connection broke while the server ended a transaction, so nobody here knows whether it counts.
   case NotFound    // 'one' found nothing.
   case TooMany     // 'one' found several rows.
   case Other
@@ -142,7 +143,9 @@ trait _Driver {
   fn _query(query: Sql, fields: String, most: Int): Result[_Rows, SqlError]
   fn _run(query: Sql): Result[Long, SqlError]
   fn _script(text: String): Result[Unit, SqlError]
-  fn _begin(options: String): Result[_Driver, SqlError]
+  fn _withSession(work: Database => Result[Bool, Error]): Result[Bool, Error]
+  // 'level' is 0 for what the server does by itself, or one of 'Isolation' from 1 to 3.
+  fn _begin(level: Int, readOnly: Bool): Result[_Driver, SqlError]
   // Ends what '_begin' has given.
   fn _commit(): Result[Unit, SqlError]
   fn _undo(): Unit
@@ -212,15 +215,20 @@ class Database(vl _driver: _Driver) {
   fn into[T: _SqlTable]: Into[T] = Into[T](_driver)
 
   // Everything that 'work' does with its database counts together, once 'work' gives
-  // 'Ok'. After 'Err', or if its 'Future' is cancelled, nothing of it has happened. A
-  // transaction in another one can be undone without the rest.
+  // 'Ok'. After an 'Err' of 'work', nothing of it has happened. Only while the last step
+  // runs, a broken connection or the end of the 'Future' can leave it open whether all or
+  // nothing has: then the problem is 'Unknown'.
+  //
+  // A transaction in another one can be undone without the rest. It has the isolation of
+  // the outer one, so it can't ask for more, and it can only add 'readOnly'. The outer one
+  // can't be used until it is over.
   fn transaction[R](work: Database => Result[R, Error], isolation: Isolation = Isolation.ReadCommitted, readOnly: Bool = false): Result[R, Error] = {
     vl level = isolation match {
-      case ReadCommitted  => "read committed"
-      case RepeatableRead => "repeatable read"
-      case Serializable   => "serializable"
+      case ReadCommitted  => 1
+      case RepeatableRead => 2
+      case Serializable   => 3
     }
-    vl inside = _driver._begin("isolation level $level${if (readOnly) " read only" else ""}")?
+    vl inside = _driver._begin(level, readOnly)?
     work(Database(inside)) match {
       case Ok(result) =>
         inside._commit()?
@@ -240,14 +248,14 @@ class Database(vl _driver: _Driver) {
   // The same for rows that arrive over time. If the stream ends with an error, none count.
   fn copyStreamInto[T: _SqlRow](table: String, rows: Stream[T]): Result[Long, Error] = {
     vl next = rows._start()
-    vl isOver = _Flag()
+    vl isOver = _Cell(false)
     _driver._copy(_copyText(table.split(".").map(n => _quotedName(n)).join("."), _sqlFields[T]()), () => {
       mt part = _room[T](256)
       mt error: Error+ = None
-      while (part.size < 256 && !isOver.value) next() match {
+      while (part.size < 256 && !isOver._value) next() match {
         case _Item(row) => _push(part, row)
         case _Over(e) =>
-          isOver.value = true
+          isOver._value = true
           error = e
       }
       error match {
@@ -299,9 +307,6 @@ trait _Notices {
   fn _next(): Result[Notice, SqlError]
 }
 
-private class _Place { mt value = 0 }
-private class _Flag { mt value = false }
-
 private fn _asSqlError(error: Error): SqlError = error match {
   case e: SqlError => e
   case e           => SqlError(SqlProblem.Other, e.message)
@@ -309,15 +314,15 @@ private fn _asSqlError(error: Error): SqlError = error match {
 
 private fn _copyAll[T](driver: _Driver, table: String, rows: _Items[T]): Result[Long, SqlError] = {
   vl all = rows._array
-  vl at = _Place()
+  vl at = _Cell(0)
   driver._copy(_copyText(table, _sqlFields[T]()), () => {
-    vl start = at.value
+    vl start = at._value
     Ok(if (start == all.size) None else {
       _pg_start()
       vl place = _pg_message(100)
-      while (at.value < all.size && _pg_place() < 65536) {
-        _writeRow[T](_get(all, at.value))
-        at.value += 1
+      while (at._value < all.size && _pg_place() < 65536) {
+        _writeRow[T](_get(all, at._value))
+        at._value += 1
       }
       _pg_end(place)
       Some(_finished())
@@ -339,7 +344,7 @@ fn _quotedName(name: String): String = "\"${name.replace("\"", "\"\"")}\""
 
 private class _RowReader[T](vl driver: _Driver, vl query: Sql, vl count: Int) {
   mt cursor: _Cursor+ = None
-  mt rows: Vector[T] = Vector(_room[T](0))
+  mt rows: Vector[T] = Vector[T]()
   mt at = 0
   mt isOver = false
 
@@ -375,7 +380,7 @@ private class _RowReader[T](vl driver: _Driver, vl query: Sql, vl count: Int) {
       case None =>
         isOver = true
         cursor = None
-        Ok(Vector(_room[T](0)))
+        Ok(Vector[T]())
     }
   }
 }
@@ -447,7 +452,7 @@ fn _sqlPeriod(rows: Array[Byte], field: Int): Period = {
   if (_sql_length(rows, field, 2) != 0L) _sql_fail(rows, field, "it has hours, minutes or seconds, which a Period can't have. Use a Duration for it")
   Period(_sql_length(rows, field, 0).toInt, _sql_length(rows, field, 1).toInt)
 }
-fn _sqlJson[T](rows: Array[Byte], field: Int): T+ = _readAll[T](_sql_text(rows, field), false, false, JsonLimits()) match {
+fn _sqlJson[T](rows: Array[Byte], field: Int): T+ = _readAll[T](_sql_text(rows, field), _Reading(128)) match {
   case Ok(value) => Some(value)
   case Err(e) =>
     _sql_fail(rows, field, e.message)

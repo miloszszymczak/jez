@@ -1,4 +1,6 @@
 // Keeps objects of several classes behind a trait, moves them and adds up their areas.
+import measure.rounds
+
 trait Shape {
   fn area: Double
   fn move(by: Double): Unit
@@ -71,9 +73,5 @@ fn round(): Double = {
 }
 
 fn main(): Unit = {
-  mt i = 0
-  while (i < 40) {
-    print(round())
-    i += 1
-  }
+  rounds(_ => round())
 }

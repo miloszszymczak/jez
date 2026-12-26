@@ -574,7 +574,7 @@ class _QueryReader(characters: Array[Char]) {
               case _ => {
                 if (problem.isEmpty) at = start
                 fail("this has to be compared with something")
-                _Test.And(Vector(_room[_Test](0)))
+                _Test.And(Vector[_Test]())
               }
             }
           } else {

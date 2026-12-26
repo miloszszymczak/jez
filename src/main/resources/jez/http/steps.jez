@@ -7,7 +7,7 @@ import jez.time.*
 fn logRequests(write: String => Unit = line => print(line)): (Request, Request => Response) => Response = (request, next) => {
   vl watch = Stopwatch()
   vl response = next(request)
-  vl nanoseconds = watch.elapsed.toNanos
+  vl nanoseconds = watch.elapsed.toNanoseconds
   write("${Instant.now()} ${if (request.remote.isEmpty) "-" else request.remote} ${request.method} ${request.path} ${response.status} ${nanoseconds / 1000000L}.${nanoseconds / 100000L % 10L} ms")
   response
 }
@@ -18,7 +18,7 @@ fn cors(
   origins: Vector[String],
   methods: Vector[String] = "GET HEAD POST PUT PATCH DELETE".split(" "),
   headers: Vector[String] = "Content-Type Authorization".split(" "),
-  exposed: Vector[String] = Vector(_room[String](0)),
+  exposed: Vector[String] = Vector[String](),
   credentials: Bool = false,
   maxAge: Duration = 10.minutes
 ): (Request, Request => Response) => Response = {
@@ -83,7 +83,7 @@ fn sameSecret(a: String, b: String): Bool = _http_same_secret(a, b)
 // Rejects requests that change something if a page of someone else has made a
 // browser send them. Browsers say where a request comes from, and other programs
 // don't, so those aren't rejected. 'trusted' has origins of others that may do it.
-fn onlyOwnPages(trusted: Vector[String] = Vector(_room[String](0))): (Request, Request => Response) => Response = (request, next) => {
+fn onlyOwnPages(trusted: Vector[String] = Vector[String]()): (Request, Request => Response) => Response = (request, next) => {
   vl origin = request.headers.get("Origin").getOrElse("")
   vl site = request.headers.get("Sec-Fetch-Site").getOrElse("")
   vl isSafe = request.method == "GET" || request.method == "HEAD" || request.method == "OPTIONS"
@@ -97,7 +97,7 @@ fn onlyOwnPages(trusted: Vector[String] = Vector(_room[String](0))): (Request, R
 // who can see the size of an answer, and choose a part of it, can guess secrets in it.
 fn compress(least: Int = 1000): (Request, Request => Response) => Response = (request, next) => {
   vl response = next(request)
-  vl kind = response.headers.get("Content-Type").getOrElse("").split(";")[0].trim.toLowerCase
+  vl kind = response.headers._kind
   vl isText = kind.startsWith("text/") || kind.endsWith("json") || kind.endsWith("xml") || kind.endsWith("javascript") || kind.endsWith("jsonl")
   if (response.body.size < least || !isText || response.headers.contains("Content-Encoding") || response.headers.contains("Content-Range")) response
   else {

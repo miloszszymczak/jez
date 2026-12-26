@@ -80,4 +80,22 @@ fn main(): Unit = {
 Ok(Vector(1, 2, 255))
 ```
 
-You don't have to call `close()`. A file is never left open: once `write` gives `Ok`, the system has the text, even if the program stops right after it.
+`append` and `appendBytes` keep what is already in the file, also from an earlier run of the program:
+
+```jez
+import jez.io.File
+
+fn main(): Unit = {
+  File("visits.txt").write("Ann\n")
+  File("visits.txt").append("Bob\n")
+  print(File("visits.txt").read())
+}
+```
+
+```text title="Output"
+Ok(Ann
+Bob
+)
+```
+
+You don't have to call `close()`. A file is never left open: once `write` gives `Ok`, the system has the text, even if the program stops right after it. That takes some microseconds for each call. For many small parts, first make one text with `join`.

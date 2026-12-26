@@ -263,3 +263,19 @@ class GraphSuite extends ProgramChecks:
       |}
       |print(isRight)""".stripMargin
   )("true")
+
+  testBody(
+    "an overflowing detour cannot beat a representable path",
+    """vl g = Graph.directed(Vector((1, 2), (1, 3), (3, 2)))
+      |print(g.cheapestPath(1, 2, (a, b) => if (a == 3) 2147483647 else if (b == 3) 1 else 2))
+      |print(g.cheapestPath(1, 2, (a, b) => if (a == 3) 9223372036854775807L else if (b == 3) 1L else 2L))
+      |print(g.cheapestPath[ULong](1, 2, (a, b) => if (a == 3) 18446744073709551615 else if (b == 3) 1 else 2))
+      |print(g.cheapestPath(1, 2, (a, b) => if (a == 3) 1.7e308 else if (b == 3) 1.6e308 else 1.7e308).map(_.vertices))""".stripMargin
+  )("Some(Path(Vector(1, 2), 2))", "Some(Path(Vector(1, 2), 2))", "Some(Path(Vector(1, 2), 2))", "Some(Vector(1, 2))")
+
+  test("overflow and nonfinite edge costs are reported in both modes") {
+    for mode <- BuildMode.values; (cost, message) <- List("2147483647" -> "cost type", "0.0 / 0.0" -> "finite cost") do
+      val out = run(program(s"print(Graph.directed(List(1 -> 2, 2 -> 3)).cheapestPath(1, 3, (_, _) => $cost))"), mode)
+      assertEquals(out.status, 1)
+      assert(out.errors.contains(message), out.errors)
+  }

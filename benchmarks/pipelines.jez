@@ -1,4 +1,6 @@
 // Chains of steps over numbers and records, such as 'filter' and 'map'.
+import measure.rounds
+
 record Sale(product: Int, amount: Int, price: Double)
 
 fn round(sales: Vector[Sale], number: Int): Double = {
@@ -11,9 +13,5 @@ fn round(sales: Vector[Sale], number: Int): Double = {
 
 fn main(): Unit = {
   vl sales = (0 until 200000).toVector.map(i => Sale(i % 100, i % 11, (i % 50).toDouble * 0.5))
-  mt i = 0
-  while (i < 40) {
-    print(round(sales, i))
-    i += 1
-  }
+  rounds(i => round(sales, i))
 }

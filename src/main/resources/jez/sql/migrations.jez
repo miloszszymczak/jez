@@ -5,7 +5,6 @@ import jez.time.*
 
 private record _Migration(number: Long, name: String, path: String)
 
-// Tells whether a file has to run: 'None' if there was none with this name yet.
 private vl _migrationsTable = "create table if not exists jez_migrations (name text primary key, checksum text not null, applied_at timestamptz not null default now())"
 
 private fn _wrongMigration[T](message: String): Result[T, Error] = Err(SqlError(SqlProblem.Other, message))
@@ -34,16 +33,22 @@ private fn _migrationsIn(folder: String): Result[Vector[_Migration], Error] = {
 
 // Whether the file still has to run. Only one program at a time gets an answer.
 private fn _isNew(tx: Database, file: _Migration, checksum: String): Result[Bool, Error] = {
-  tx.run("select pg_advisory_xact_lock(7236837)")?
   tx.run(Sql.raw(_migrationsTable))?
   vl name = file.name
   tx.first[String]("select checksum from jez_migrations where name = $name")? match {
-    case Some(old) => if (old == checksum) Ok(false) else _wrongMigration("'$name' has changed since it ran. Undo that, and put the change into a new file")
+    case Some(old) if old.startsWith("pending:") => _unfinished(name)
+    case Some(old)                               => if (old == checksum) Ok(false) else _wrongMigration("'$name' has changed since it ran. Undo that, and put the change into a new file")
     case None =>
-      vl later = tx.all[String]("select name from jez_migrations")?.filter(n => n.split("_")[0].toLong.getOrElse(0L) > file.number)
+      // Look for an interrupted command even if its file has since disappeared.
+      vl previous = tx.all[(String, Bool)]("select name, checksum like 'pending:%' from jez_migrations")?
+      for ((other, pending) : previous) if (pending) _unfinished(other)?
+      vl later = previous.map(_[0]).filter(n => n.split("_")[0].toLong.getOrElse(0L) > file.number)
       if (later.isEmpty) Ok(true) else _wrongMigration("'$name' is new, but '${later[0]}' with a higher number has already run. Give the new file a higher one")
   }
 }
+
+private fn _unfinished(name: String): Result[Bool, Error] =
+  _wrongMigration("check the unfinished migration '$name' before continuing")
 
 private fn _remember(db: Database, name: String, checksum: String): Result[Long, SqlError] =
   db.run("insert into jez_migrations (name, checksum) values ($name, $checksum)")
@@ -57,18 +62,27 @@ fn _migrate(given_: Database, folder: String): Result[Vector[String], Error] = {
     vl checksum = _sql_digest(text)
     // Some commands, such as 'create index concurrently', can't be in a transaction.
     vl isAlone = text.startsWith("-- no transaction")
-    vl hasRun = db.transaction(tx => {
+    vl hasRun = (if (isAlone) db._driver._withSession(session => {
+      session.run("select pg_advisory_lock(7236837)")?
+      vl isNew = _isNew(session, file, checksum)?
+      if (isNew) {
+        // A crash between execution and recording success has no safe automatic retry.
+        vl name = file.name
+        _remember(session, name, "pending:$checksum")?
+        session.runScript(text)?
+        session.run("update jez_migrations set checksum = $checksum, applied_at = now() where name = $name")?
+      }
+      session.run("select pg_advisory_unlock(7236837)")?
+      Ok(isNew)
+    }) else db.transaction(tx => {
+      tx.run("select pg_advisory_xact_lock(7236837)")?
       vl isNew = _isNew(tx, file, checksum)?
-      if (isNew && !isAlone) {
+      if (isNew) {
         tx.runScript(text)?
         _remember(tx, file.name, checksum)?
       }
       Ok(isNew)
-    }).mapErr(e => _inFile(file.path, e))?
-    if (hasRun && isAlone) {
-      db.runScript(text).mapErr(e => _inFile(file.path, e))?
-      _remember(db, file.name, checksum)?
-    }
+    })).mapErr(e => _inFile(file.path, e))?
     if (hasRun) _push(done, file.name)
   }
   Ok(Vector(done))

@@ -94,7 +94,7 @@ fn main(): Unit = {
 108 minutes: Vector(Bern, Basel, Zurich)
 ```
 
-A negative cost stops the program. In an undirected graph, the function gets the two ends in the direction of travel, so it has to know both.
+All costs must be finite and at least zero. The search stops with an error if it encounters an invalid cost. It can finish without visiting every edge. Paths whose cost is too large for the result type are skipped. If the destination is reachable but every path costs too much, the program stops in both development and release builds. In an undirected graph, the function gets the two ends in the direction of travel, so it has to know both.
 
 `spanningForest(cost)` keeps only the cheapest edges that still connect everything that was connected. It needs an undirected graph:
 

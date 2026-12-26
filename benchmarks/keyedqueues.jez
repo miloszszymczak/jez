@@ -1,5 +1,6 @@
 // Finds the shortest paths from one vertex to all others in a graph.
 import jez.collections.MtKeyedQueue
+import measure.rounds
 
 fn round(seed: Int): Int = {
   vl size = 20000
@@ -33,4 +34,4 @@ fn round(seed: Int): Int = {
   distances.sum
 }
 
-fn main(): Unit = for (i : 0 until 40) print(round(i))
+fn main(): Unit = rounds(i => round(i))

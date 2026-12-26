@@ -62,7 +62,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
         _goesOn = _get(head._numbers, 9) == 0L && (!_isOld || _get(head._numbers, 10) != 0L)
         _method = head._text(1)
         vl target = head._text(3)
-        vl start = _requestOf(target, head._headers, Vector(_room[Byte](0)))
+        vl start = _requestOf(target, head._headers, Vector[Byte]())
         vl isInParts = isStreamed(start)
         _beginBody(head, _noBody, if (isInParts) 9000000000000000000L else limits.bodySize)?
         // The client waits for a word before it sends a large body.
@@ -70,7 +70,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
         if (isInParts && _left != 0L) {
           vl body = _bodyFrom(connection, limits, _rest, _left, true, expects, limits.idle)
           _body = Some(body)
-          _resume(Vector(_room[Byte](0)), _noBody)
+          _resume(Vector[Byte](), _noBody)
           Ok(Some(Request(start.method, start.target, start.headers, start.body, start.params, start.notes, start.remote, Some(_Parts(body.stream)))))
         } else {
           if (expects) connection.write("HTTP/1.1 100 Continue\r\n\r\n").mapErr(e => _failed(e))?
@@ -79,7 +79,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
     }
   }
   fn _requestOf(target: String, headers: Headers, body: Bytes): Request =
-    Request(_method, target, headers, body, Map(_newTable[String, String](0)), Map(_newTable[String, String](0)), _remote)
+    Request(_method, target, headers, body, Map[String, String](), Map[String, String](), _remote)
 
   // The body that another 'Future' reads now.
   private mt _body: _Body+ = None
@@ -126,7 +126,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
   // What has been read and not used yet.
   fn _rest: Bytes = {
     vl result = _fullBytes(_end - _at)
-    _http_copy(_bytes, _at, _end, result, 0)
+    _bytes_copy(_bytes, _at, _end, result, 0)
     Vector(result)
   }
 
@@ -208,7 +208,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
       vl first = "${_hexadecimal(size)}\r\n"
       vl all = _fullBytes(first.size + size + 2)
       _http_copy_text(first, all, 0)
-      _http_copy(bytes._toArray, 0, size, all, first.size)
+      _bytes_copy(bytes._toArray, 0, size, all, first.size)
       _http_copy_text("\r\n", all, first.size + size)
       connection.writeBytes(Vector(all)).mapErr(e => _failed(e))
     }
@@ -396,7 +396,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
     } else {
       vl all = _fullBytes(first + body.size)
       _http_copy_text(head, all, 0)
-      _http_copy(body, 0, body.size, all, first)
+      _bytes_copy(body, 0, body.size, all, first)
       connection.writeBytes(Vector(all)).mapErr(e => _failed(e))
     }
   }
@@ -412,12 +412,12 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
         mt all = _bytes
         if (_end + more.size > _bytes.size || !_isSpare) {
           all = _fullBytes((kept + more.size) * 2)
-          _http_copy(_bytes, _at, _end, all, 0)
+          _bytes_copy(_bytes, _at, _end, all, 0)
           _isSpare = true
           _at = 0
           _end = kept
         }
-        _http_copy(more._toArray, 0, more.size, all, _end)
+        _bytes_copy(more._toArray, 0, more.size, all, _end)
         _bytes = all
       }
       if (kept == 0) {
@@ -536,7 +536,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
       vl result = _fullBytes(size.toInt)
       mt at = 0
       for (part : all) {
-        _http_copy(part._toArray, 0, part.size, result, at)
+        _bytes_copy(part._toArray, 0, part.size, result, at)
         at += part.size
       }
       Ok(Vector(result))
@@ -557,7 +557,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
     } else {
       vl size = if (_left == _untilEnd || _left > there.toLong) there else _left.toInt
       vl result = _fullBytes(size)
-      _http_copy(_bytes, _at, _at + size, result, 0)
+      _bytes_copy(_bytes, _at, _at + size, result, 0)
       _at += size
       if (_left != _untilEnd) _left -= size.toLong
       Ok(Vector(result))

@@ -165,18 +165,7 @@ int64_t jez_http2_number(int32_t place) { return place == LENGTH ? two.length : 
 
 Text *jez_http2_text(int32_t place) {
   const int32_t *numbers = (const int32_t *)(void *)two.numbers.bytes;
-  const char *bytes = (const char *)two.text.bytes + numbers[place];
-  int32_t size = numbers[place + 1] - numbers[place], others = 0;
-  if (is_utf8((const unsigned char *)bytes, size)) return text_of(bytes, size);
-  for (int32_t i = 0; i < size; i++) others += (unsigned char)bytes[i] >= 0x80;
-  Text *text = new_text((int64_t)size + others, size);
-  char *to = text->bytes;
-  for (int32_t i = 0; i < size; i++) {
-    unsigned char c = (unsigned char)bytes[i];
-    if (c >= 0x80) *to++ = (char)(0xC0 | c >> 6);
-    *to++ = (char)(c >= 0x80 ? 0x80 | (c & 0x3F) : c);
-  }
-  return text;
+  return text_or_latin((const char *)two.text.bytes + numbers[place], numbers[place + 1] - numbers[place]);
 }
 
 typedef struct {

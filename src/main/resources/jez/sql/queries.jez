@@ -101,7 +101,7 @@ class Into[T](vl _driver: _Driver) {
     vl part = _least(30000 / _atLeastOne(width), 1000)
     if (all.size <= part) _insertPart[T, R](_driver, all, 0, all.size)
     else {
-      vl inside = _driver._begin("")?
+      vl inside = _driver._begin(0, false)?
       mt made = _room[T](all.size)
       mt start = 0
       mt problem: SqlError+ = None
@@ -129,7 +129,7 @@ private fn _least(a: Int, b: Int): Int = if (a < b) a else b
 private fn _atLeastOne(a: Int): Int = if (a < 1) 1 else a
 
 private fn _insertPart[T, R](driver: _Driver, rows: Array[R], start: Int, end: Int): Result[Vector[T], SqlError] = {
-  if (start == end) Ok(Vector(_room[T](0)))
+  if (start == end) Ok(Vector[T]())
   else {
     mt values = _room[_Value](0)
     for (i : start until end) for (value : _sqlValues[R](_get(rows, i))) _push(values, value)

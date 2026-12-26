@@ -64,9 +64,33 @@ final case class Param(name: String, tpe: Type)
 /** A function in `runtime.c`. It borrows its arguments, except those whose
   * indexes are in `takes`, and its result belongs to the caller. If it
   * `stops`, it ends the program and never returns. If it `waits`, the work
-  * of a `Future` can be cancelled in it.
+  * of a `Future` can be cancelled in it. What `effects` doesn't say has to be expected.
   */
-final case class External(name: String, params: List[Type], result: Type, takes: Set[Int] = Set.empty, stops: Boolean = false, waits: Boolean = false)
+final case class External(name: String, params: List[Type], result: Type, takes: Set[Int] = Set.empty, stops: Boolean = false, effects: Set[Effect] = Set.empty):
+  def waits: Boolean = effects(Effect.Waits) || effects(Effect.WaitsForParts)
+
+/** What is known about a function in C. The library declares it with its name, as in
+  * `_native("local", "ends")`. Without any, the compiler expects that others can notice when
+  * and where it runs, and that it can stop the program or run forever.
+  */
+enum Effect(val word: String):
+  /** It changes only what it gets, and what each thread has for itself. So nobody can notice when and on which thread it runs. */
+  case Local extends Effect("local")
+
+  /** It always comes back, whatever it gets. */
+  case Ends extends Effect("ends")
+
+  /** It comes back if it gets what the library gives it. */
+  case Runs extends Effect("runs")
+
+  /** The work of a `Future` can be cancelled in it. */
+  case Waits extends Effect("waits")
+
+  /** The same, but with the lock of a `Shared` it never waits, because the work then stays on one thread. */
+  case WaitsForParts extends Effect("waits for parts")
+
+  /** It takes over a `_Task` and its state, and runs them on some thread. */
+  case Starts extends Effect("starts")
 
 enum Type:
   case Bool, Int8, Int16, Int32, Int64, Float16, Float32, Float64

@@ -1,4 +1,6 @@
 // Moves two bodies around each other, with small records for the vectors.
+import measure.rounds
+
 record Vec(x: Double, y: Double, z: Double) {
   fn +(other: Vec): Vec = Vec(x + other.x, y + other.y, z + other.z)
   fn -(other: Vec): Vec = Vec(x - other.x, y - other.y, z - other.z)
@@ -29,9 +31,5 @@ fn round(): Double = {
 }
 
 fn main(): Unit = {
-  mt i = 0
-  while (i < 40) {
-    print(round())
-    i += 1
-  }
+  rounds(_ => round())
 }

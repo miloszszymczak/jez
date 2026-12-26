@@ -23,19 +23,7 @@ class MtLruCache[K, V](vl capacity: Int) extends _Collection[(K, V)], _Keyed[K],
     result
   }
 
-  fn _write(name: String): Unit = {
-    printch(name)
-    printch('(')
-    mt isFirst = true
-    for ((key, value) : this) {
-      if (isFirst) isFirst = false
-      else printch(", ")
-      printch(key)
-      printch(" -> ")
-      printch(value)
-    }
-    printch(')')
-  }
+  fn _write(name: String): Unit = _writePairs(_fresh, name)
 
   fn [](key: K): V = {
     vl index = _table._find(key)

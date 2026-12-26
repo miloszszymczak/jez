@@ -16,7 +16,7 @@ fn price(item: String): Int = {
 
 fn main(): Result[Unit, Error] = {
   vl items = Stream("tea", "coffee", "milk")
-  items.mapParallel(8, item => "$item ${price(item)}").each(line => print(line))?
+  items.mapParallel(8, item => "$item ${price(item)}").foreach(line => print(line))?
   Ok(())
 }
 ```
@@ -56,7 +56,7 @@ The function of `Stream.from` runs in a `Future` of its own. `out.send` waits un
 | `scan(0, f)` | The results so far, such as running sums |
 | `tap(f)` | Calls `f` with each element that goes by |
 | `grouped(100)` | Vectors with 100 elements |
-| `grouped(100, Some(1.seconds))` | The same, but no element waits longer than this for others |
+| `groupedWithin(100, 1.seconds)` | The same, but no element waits longer than this for others |
 | `throttle(100.milliseconds)` | At most one element in this time. The others wait |
 | `lines()` | The lines of a text, for a `Stream[Bytes]` |
 
@@ -89,10 +89,10 @@ test.jez:5:9: a step of a Stream can't use 'seen', because the content of MtVect
 
 | | |
 | --- | --- |
-| `s.each(f)` | Calls `f` with each element |
-| `s.fold(start, f)` | Puts all of them together |
+| `s.foreach(f)` | Calls `f` with each element |
+| `s.foldLeft(start, f)` | Puts all of them together |
 | `s.toVector()` | All elements. The stream needs an end |
-| `s.first()` | The first one, or `None`. It reads no further |
+| `s.headOption()` | The first one, or `None`. It reads no further |
 
 All of these give back a `Result`, because a stream can end with an error. The functions of `each` and `fold` run right here, so they can use everything. There is no `for` over a stream, because it would hide the error.
 
@@ -152,7 +152,9 @@ Ok(Vector(rain, sun))
 Ok(Vector(rain, sun))
 ```
 
-`send` never waits. If a reader has more than 100 values waiting, its stream ends with an error, so that a slow one neither holds up the others nor fills the memory. `Topic[String](room = 1000)` changes that number.
+`send` never waits. If a reader has more than 100 values waiting, its stream ends with an error, so that a slow one neither holds up the others nor fills the memory. `Topic[String](room = 1000)` changes that number. Several `Future`s that send at the same time wait for each other, because only one at a time can put its value to the readers.
+
+Whoever stops reading is forgotten: after the last element, an error, `take`, or the end of the `Future`. `news.readers` doesn't count them any more. What was still waiting for them is freed when somebody next uses the topic.
 
 ## Stream or Future
 

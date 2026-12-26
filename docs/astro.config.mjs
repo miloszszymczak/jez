@@ -34,6 +34,7 @@ export default defineConfig({
             'language/generics',
             'language/loops',
             'language/errors',
+            'language/evaluation',
             'language/files-and-packages',
             'language/memory',
           ],

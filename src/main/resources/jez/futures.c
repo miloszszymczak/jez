@@ -16,6 +16,20 @@
 // A worker that has to wait for the network gets a poll: a `kqueue` or `epoll`,
 // in which it then waits for everything when it has nothing to do.
 
+#include <errno.h>
+#include <time.h>
+
+// For a program that hasn't started a `Future`. Nobody else could finish what it waits for,
+// so without a limit it is stuck, and otherwise the time just passes. Returns the status.
+static int32_t wait_alone(int64_t seconds, int32_t nanoseconds) {
+  if (seconds < 0) return 3;
+  fflush(stdout);
+  struct timespec rest = {(time_t)seconds, nanoseconds};
+  while (nanosleep(&rest, &rest) != 0 && errno == EINTR) {
+  }
+  return 0;
+}
+
 #ifdef JEZ_THREADS
 
 #include <errno.h>
@@ -1011,6 +1025,7 @@ static int32_t status_for(Fiber *fiber, State *state) {
 int32_t jez_future_wait(Array *array, int64_t seconds, int32_t nanoseconds) {
   State *state = state_of(array);
   if (state->status == DONE) return DONE;
+  if (own->worker == NULL) return wait_alone(seconds, nanoseconds);
   Fiber *fiber = own->worker->current;
   int64_t end = seconds < 0 ? 0 : time_after(seconds, nanoseconds);
   while (state->status == RUNS && !is_cancelled(fiber) && !is_stuck(fiber) && (end == 0 || clock_steady() < end)) wait_for_status(state, end);
@@ -1301,4 +1316,26 @@ int32_t jez_parallel_wait(Array *array, bool can_wait) {
 #else
 // A type can have room for a `Future` in a program that never starts one.
 void jez_future_cancel(Array *array) { (void)array; }
+
+// The same goes for something that others could wait for, such as a `Topic`. Only this thread
+// could finish it, so whoever waits without a limit is stuck.
+void jez_future_finish(Array *array) { *(int64_t *)(array + 1) = 1; }
+
+int32_t jez_future_wait(Array *array, int64_t seconds, int32_t nanoseconds) {
+  if (*(int64_t *)(array + 1) == 1) return 1;
+  return wait_alone(seconds, nanoseconds);
+}
 #endif
+
+// Whether only one place refers to this. Then whoever else had it is gone.
+bool jez_is_alone(const Array *array) {
+#ifdef JEZ_THREADS
+  int32_t references = __atomic_load_n(&array->references, __ATOMIC_ACQUIRE);
+#else
+  int32_t references = array->references;
+#endif
+  return references == 1 || references == -1;
+}
+
+// The same for an element of an array, which takes no reference of its own to look at it.
+bool jez_is_alone_at(const Array *all, int32_t index) { return jez_is_alone(((Array *const *)(all + 1))[index]); }

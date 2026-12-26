@@ -1,5 +1,6 @@
 // Joins neighboring cells of a grid and measures its connected parts.
 import jez.collections.MtDisjointSet
+import measure.rounds
 
 fn round(seed: Int): Long = {
   vl width = 300
@@ -17,4 +18,4 @@ fn round(seed: Int): Long = {
   sum
 }
 
-fn main(): Unit = for (i : 0 until 40) print(round(i))
+fn main(): Unit = rounds(i => round(i))

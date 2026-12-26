@@ -21,7 +21,9 @@ object Coverage:
     case Has(dataCase: DataCase)
     case Equals(value: Expr)
     case HasType(tpe: Type)
-    case HasItems(count: Int, hasRest: Boolean, element: Type)
+
+    /** Exactly this many elements, or more if `hasMore`. */
+    case HasItems(count: Int, hasMore: Boolean, definition: DataType, element: Type)
 
   /** Splits rows whose first pattern has options, and drops names. */
   private def simplified(row: Row): List[Row] = row match
@@ -33,15 +35,26 @@ object Coverage:
     case Pattern.Fits(dataCase, _) => Some(Test.Has(dataCase))
     case Pattern.Is(value)         => Some(Test.Equals(value))
     case Pattern.HasType(_, tpe, _)   => Some(Test.HasType(tpe.replace(Map.empty)))
-    case Pattern.Items(elements, rest, tpe) => Some(Test.HasItems(elements.length, rest.isDefined, elementOf(tpe)))
+    case Pattern.Items(elements, rest, tpe) => Some(Test.HasItems(elements.length, rest.isDefined, definitionOf(tpe), elementOf(tpe)))
     case _                         => None
+
+  private def definitionOf(tpe: Type): DataType = tpe.known match
+    case Type.Data(definition, _) => definition
+    case _                        => DataType.Vector
 
   private def elementOf(tpe: Type): Type = tpe.known match
     case Type.Data(_, List(element)) => element.replace(Map.empty)
     case _                           => Type.Unknown
 
-  /** The tests that together cover every value of the type, or `Nil` if there are too many. */
-  private def allTests(tpe: Type): List[Test] = tpe.known match
+  /** The tests that together cover every value of the type, or `Nil` if there are too many. `tested` are those
+    * of the patterns. Collections that are longer than all of these are the same to them, so one test covers them.
+    */
+  private def allTests(tpe: Type, tested: List[Test]): List[Test] = tpe.known match
+    case _ if tested.exists(_.isInstanceOf[Test.HasItems]) =>
+      val found = tested.collect { case test: Test.HasItems => test }
+      val longest = found.map(_.count).max
+      val exact = (0 to longest).toList.map(count => found.head.copy(count = count, hasMore = false))
+      exact :+ found.head.copy(count = longest, hasMore = true)
     case Type.Data(definition, _) if definition.isRecord || definition.isEnum => definition.cases.map(Test.Has(_))
     case Type.Bool             => List(true, false).map(value => Test.Equals(Expr.Bool(value)))
     case _                        => Nil
@@ -49,7 +62,7 @@ object Coverage:
   private def fieldTypes(test: Test, tpe: Type): List[Type] = (test, tpe.known) match
     case (Test.Has(dataCase), Type.Data(_, args)) => dataCase.fieldTypes(args)
     case (Test.HasType(found), _)                 => List(found)
-    case (Test.HasItems(count, _, element), _)    => List.fill(count)(element)
+    case (Test.HasItems(count, _, _, element), _) => List.fill(count)(element)
     case _                                        => Nil
 
   /** What remains to be tested of a simplified row, once its first value has passed `test`. */
@@ -58,8 +71,11 @@ object Coverage:
     case Pattern.Is(value) :: rest                => Option.when(test == Test.Equals(value))(rest)
     case Pattern.HasType(_, tpe, pattern) :: rest =>
       Option.when(test == Test.HasType(tpe.replace(Map.empty)))(pattern :: rest)
-    case Pattern.Items(elements, more, tpe) :: rest =>
-      Option.when(test == Test.HasItems(elements.length, more.isDefined, elementOf(tpe)))(elements ++ rest)
+    case Pattern.Items(elements, more, _) :: rest =>
+      test match
+        case Test.HasItems(count, hasMore, _, _) if more.isDefined && elements.length <= count || !hasMore && elements.length == count =>
+          Some(elements ++ List.fill(count - elements.length)(Pattern.Anything) ++ rest)
+        case _ => None
     case _ :: rest                                => Some(List.fill(fields)(Pattern.Anything) ++ rest)
     case Nil                                      => None
 
@@ -70,7 +86,7 @@ object Coverage:
     case tpe :: otherTypes =>
       val rows = allRows.flatMap(simplified)
       val tested = rows.flatMap(testOf)
-      val tests = allTests(tpe)
+      val tests = allTests(tpe, tested)
       if tested.isEmpty || tests.isEmpty then missingRow(withoutTest(rows), otherTypes).map("_" :: _)
       else
         tests.view.flatMap { test =>
@@ -86,7 +102,9 @@ object Coverage:
       if fields.isEmpty then dataCase.name else fields.mkString(" :: ")
     case Test.Has(dataCase) => dataCase.fullName + dataCase.params.fold("")(_ => fields.mkString("(", ", ", ")"))
     case Test.Equals(Expr.Bool(value)) => value.toString
-    case Test.Equals(_) | Test.HasType(_) | Test.HasItems(_, _, _) => "_"
+    // An example that is longer than all patterns.
+    case Test.HasItems(_, hasMore, definition, _) => definition.name + (fields ++ (if hasMore then List("_", "_*") else Nil)).mkString("(", ", ", ")")
+    case Test.Equals(_) | Test.HasType(_) => "_"
 
   private def addsTo(allRows: List[Row], row: Row, types: List[Type]): Boolean = types match
     case Nil => allRows.isEmpty
@@ -99,9 +117,11 @@ object Coverage:
         }
       simplified(row).exists { option =>
         testOf(option) match
-          case Some(test) => passes(option, test)
+          // A pattern with a rest fits several lengths.
+          case Some(test: Test.HasItems) => allTests(tpe, test :: rows.flatMap(testOf)).exists(passes(option, _))
+          case Some(test)                => passes(option, test)
           case None =>
-            val tests = allTests(tpe)
+            val tests = allTests(tpe, rows.flatMap(testOf))
             if tests.nonEmpty && rows.exists(testOf(_).isDefined) then tests.exists(passes(option, _))
             else addsTo(withoutTest(rows), option.tail, otherTypes)
       }

@@ -61,6 +61,8 @@ Map(Ann -> 32)
 
 `ages["Eve"]` stops the program if the key is missing. `ages.get("Eve")` gives an `Int+`.
 
+Map keys and set elements treat all `NaN` values of the same type as equal. This also applies when comparing the contents of collections and the fields of records and enums with generated equality. The numbers `0.0` and `-0.0` have the same key. Comparing two floating-point numbers directly still gives `false` for `NaN == NaN`.
+
 `ages.keys` gives a `Set`, and `ages.values` gives a `Vector`. Methods such as `map` go through pairs, and a lambda can name both values of a pair:
 
 ```jez
@@ -133,7 +135,7 @@ Finding, adding and removing take 5 to 10 times as long as with a `Map`, so use 
 
 ## Adding and joining
 
-`+` joins two collections. `append` gives a new collection with one more element. A set can also drop one with `removed`.
+`+` joins two collections. `append` gives a new collection with one more element. A set can also drop one with `removed`. The old collection stays as it is, so `xs.append(4)` on a line of its own is an error: nothing would use the result.
 
 ```jez
 vl xs = Vector(1, 2) + Vector(3)
@@ -211,7 +213,7 @@ Task(Write, 3)
 1
 ```
 
-`dequeue()` and `pop()` do the same as `removeHead()`. All three stop the program if the queue is empty, while `removeHeadOption()` gives an optional.
+`removeHead()` stops the program if the queue is empty, while `removeHeadOption()` gives an optional.
 
 Elements with the same priority come out in no particular order, and `for` and `print` promise no order either. Methods such as `map` and `filter` give a `Vector`. Two priority queues can't be compared with `==`.
 
@@ -311,6 +313,8 @@ Some(200)
 `map`, `filter`, `flatMap`, `take`, `drop`, `takeWhile`, `dropWhile`, `zip` and `zipWithIndex` give another `Lazy[T]`. For `zip`, the other collection has to be lazy too. All other methods run the steps, and those that give a collection give a `Vector`.
 
 A `Lazy[T]` keeps its steps, not their results. If you use it twice, the steps run twice. Keep the results with `toVector` if you need them again.
+
+An array's `lazy` takes a snapshot of its elements. Changing the array later leaves the snapshot alone. The elements themselves are shared. A `Future` can only use a lazy collection if its elements and the values captured by its steps can be shared.
 
 It doesn't need to have an end. Three functions make one from nothing:
 

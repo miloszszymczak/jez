@@ -8,13 +8,13 @@ record _ApiInfo(title: String, version: String)
 
 // What a function takes and gives back. The texts are JSON.
 class _Operation(vl name: String, vl group: String) {
-  mt pathParams: Map[String, String] = Map(_newTable[String, String](0))
-  mt params: Vector[String] = Vector(_room[String](0))
+  mt pathParams: Map[String, String] = Map[String, String]()
+  mt params: Vector[String] = Vector[String]()
   mt body: String = ""
-  mt answers: Vector[String] = Vector(_room[String](0))
+  mt answers: Vector[String] = Vector[String]()
   mt isOpen = false
   // The types that the others refer to: a name, a space and the schema.
-  mt types: Vector[String] = Vector(_room[String](0))
+  mt types: Vector[String] = Vector[String]()
 
   // The compiler puts the schema first, and each type on a line behind it.
   fn _schemaIn(text: String): String = {
@@ -56,21 +56,21 @@ private fn _errorText(description: String): String =
   "{\"description\":\"$description\",\"content\":{\"application/problem+json\":{\"schema\":{\"\$ref\":\"#/components/schemas/HttpError\"}}}}"
 
 fn _apiOf(info: _ApiInfo, all: Vector[_Route]): Response = {
-  vl byName = MtMap(_newTable[String, _Route](0))
+  vl byName = MtMap[String, _Route]()
   for (route : all) byName["${route.path} ${route.method}"] = route
   vl routes = byName.keys.toVector.sorted.map(name => byName[name])
   mt paths = _room[String](0)
-  mt types = MtMap(_newTable[String, String](0))
-  mt names = MtSet(_newTable[String, Unit](0))
+  mt types = MtMap[String, String]()
+  mt names = MtSet[String]()
   mt last = ""
-  mt methods = Vector(_room[String](0))
+  mt methods = Vector[String]()
   for (route : routes) route.describe match {
     case None => ()
     case Some(describe) =>
       vl path = "/${route.parts.map(p => if (p.endsWith("*}")) "${p.take(p.size - 2)}}" else p).join("/")}"
       if (path != last && !methods.isEmpty) {
         _push(paths, "${last.toJson()}:{${methods.join(",")}}")
-        methods = Vector(_room[String](0))
+        methods = Vector[String]()
       }
       last = path
       // Others have no place in OpenAPI.

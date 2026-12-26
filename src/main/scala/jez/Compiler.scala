@@ -2,7 +2,7 @@ package jez
 
 import java.nio.file.Path
 
-import jez.core.{Cancelling, Checker, Counting, Exits, Inlining, Loops, Program}
+import jez.core.{Cancelling, Checker, Counting, Exits, Inlining, Leftovers, Loops, Pass, Program}
 import jez.llvm.{Clang, Emitter, MathCode, Threads, ZoneCode}
 import jez.lower.{BuildMode, Lowering}
 import jez.syntax.SourceError
@@ -10,8 +10,16 @@ import jez.typed.{DatabaseQuery, Test, Typer}
 
 /** The path from source text to a native executable. With `checkMemory`, the
   * program reports data that it didn't free when it ends. `options` are for clang.
+  * With `verifies`, it also looks at the internal tree after each step.
   */
-final class Compiler(clang: Clang = Clang(), checkMemory: Boolean = false, options: List[String] = Nil, threads: Threads = Threads.default):
+final class Compiler(
+    clang: Clang = Clang(),
+    checkMemory: Boolean = false,
+    options: List[String] = Nil,
+    threads: Threads = Threads.default,
+    without: Set[Pass] = Pass.leftOut,
+    verifies: Boolean = sys.env.contains("JEZ_VERIFY")
+):
 
   /** Compiles a source file, and what it uses from `packages`. `file` is its name in messages, and `path` its package. Returns the errors as text if there are any. */
   def compile(file: String, source: String, mode: BuildMode, executable: Path, packages: Packages = Packages.none, path: List[String] = Nil): Either[String, Unit] =
@@ -21,10 +29,18 @@ final class Compiler(clang: Clang = Clang(), checkMemory: Boolean = false, optio
   def check(file: String, source: String, packages: Packages, path: List[String]): Either[String, Unit] =
     lowered(file, source, BuildMode.Development, packages, path).map(_ => ())
 
-  /** Finds the errors in all files of these packages. */
+  /** Finds the errors in all files of these packages. That includes those which only show when the
+    * functions become machine code, such as changeable data that two `Future`s share.
+    */
   def checkFiles(packages: Packages, paths: List[List[String]]): Either[String, Unit] =
     val loaded = Loader.loadAll(packages, paths)
-    loaded.files.flatMap(Typer.checkFiles).left.map(shown(_, loaded))
+    loaded.files.flatMap(Typer.checkFiles) match
+      case Left(errors)   => Left(shown(errors, loaded))
+      case Right(program) =>
+        Lowering.lower(program, BuildMode.Development, loaded.sources, without).flatMap { lowered =>
+          val problems = Checker.check(lowered)
+          if problems.isEmpty then Right(()) else Left(problems.mkString("\n"))
+        }
 
   /** Finds the queries for a database in these files. */
   def queriesIn(loaded: Loaded): Either[String, List[DatabaseQuery]] = loaded.files.flatMap(Typer.queriesIn).left.map(shown(_, loaded))
@@ -33,7 +49,7 @@ final class Compiler(clang: Clang = Clang(), checkMemory: Boolean = false, optio
   def compileTests(loaded: Loaded, executable: Path): Either[String, List[Test]] =
     for
       (program, tests) <- loaded.files.flatMap(Typer.checkTests).left.map(shown(_, loaded))
-      lowered <- if tests.isEmpty then Right(None) else Lowering.lower(program, BuildMode.Development, loaded.sources).map(Some(_))
+      lowered <- if tests.isEmpty then Right(None) else Lowering.lower(program, BuildMode.Development, loaded.sources, without).map(Some(_))
       _ <- lowered.fold(Right(()))(compile(_, executable))
     yield tests
 
@@ -43,7 +59,7 @@ final class Compiler(clang: Clang = Clang(), checkMemory: Boolean = false, optio
     val loaded = Loader.load(file, source, packages, path)
     loaded.files.flatMap(Typer.checkAll) match
       case Left(errors)   => Left(shown(errors, loaded))
-      case Right(program) => Lowering.lower(program, mode, loaded.sources)
+      case Right(program) => Lowering.lower(program, mode, loaded.sources, without)
 
   /** Compiles the internal tree. */
   def compile(program: Program, executable: Path): Either[String, Unit] =
@@ -52,6 +68,22 @@ final class Compiler(clang: Clang = Clang(), checkMemory: Boolean = false, optio
         // Only a program with a `Future` or a `Dataset` has to pay for several threads.
         val threads = if program.taskRunner.isDefined && this.threads.isOne then Threads.Several else this.threads
         val all = threads.options ++ Option.when(checkMemory)("-DJEZ_CHECK_MEMORY") ++ options
-        val counted = Counting.insert(Exits.remove(Cancelling.insert(Loops.simplify(Inlining.inline(program)))))
-        clang.link(Emitter.emit(counted, checkMemory, threads, sanitizer = options.collectFirst { case s"-fsanitize=$name" => name }), executable, all, MathCode.of(program) ++ ZoneCode.of(program))
+        val steps = List[(String, Program => Program, Program => List[String])](
+          ("Inlining", if without(Pass.Inlining) then identity else Inlining.inline, Checker.check),
+          ("Loops", if without(Pass.Loops) then identity else Loops.simplify, Checker.check),
+          ("Cancelling", Cancelling.insert, Checker.check),
+          ("Exits", Exits.remove, program => Checker.check(program) ++ Leftovers.returns(program)),
+          ("Counting", Counting.insert, Checker.check)
+        )
+        val counted = steps.foldLeft[Either[String, Program]](Right(program)) { case (before, (name, change, check)) =>
+          before.flatMap { program =>
+            val changed = change(program)
+            val problems = if verifies then check(changed) else Nil
+            if problems.isEmpty then Right(changed) else Left(problems.map(problem => s"after $name: $problem").mkString("\n"))
+          }
+        }
+        counted.flatMap { counted =>
+          val text = Emitter.emit(counted, checkMemory, threads, sanitizer = options.collectFirst { case s"-fsanitize=$name" => name }, reuses = !without(Pass.Reuse), verifies = verifies)
+          clang.link(text, executable, all, MathCode.of(program) ++ ZoneCode.of(program))
+        }
       case problems => Left(problems.mkString("\n"))

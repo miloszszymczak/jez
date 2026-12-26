@@ -24,10 +24,12 @@ object Inlining:
       case call @ Expr.Call(name, args) if makers.contains(name) => makerFor(name).fold(call)(filledIn(_, args))
       case call @ Expr.Call(name, args) =>
         paths.get(name).filter(_.params.zip(args).forall((param, arg) => isSimple(arg) || !program.isCounted(param.tpe))).fold(call) { function =>
-          // The arguments come first, as in a call.
-          val (values, before) = args.map {
-            case arg if isSimple(arg) => (arg, None)
-            case arg =>
+          // A later argument can reassign an earlier local. Take its value before
+          // those effects, keeping the direct path for calls with simple arguments.
+          val lastEffect = args.lastIndexWhere(arg => !isSimple(arg))
+          val (values, before) = args.zipWithIndex.map {
+            case (arg, index) if isSimple(arg) && (index > lastEffect || !arg.isInstanceOf[Expr.Local]) => (arg, None)
+            case (arg, _) =>
               names += 1
               val local = s".part.$names"
               (Expr.Local(local), Some(local -> arg))

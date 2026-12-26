@@ -18,7 +18,7 @@ record MultiMap[K, V](_table: _Table[K, Vector[V]] = _newTable[K, Vector[V]](0),
 
   fn [](key: K): Vector[V] = {
     vl index = _table._find(key)
-    if (index < 0) Vector(_room[V](0)) else _get(_table._values, index)
+    if (index < 0) Vector[V]() else _get(_table._values, index)
   }
 
   fn contains(key: K): Bool = _table._find(key) >= 0
@@ -62,26 +62,11 @@ record MultiMap[K, V](_table: _Table[K, Vector[V]] = _newTable[K, Vector[V]](0),
     MultiMap(table, size)
   }
 
-  fn filter(f: ((K, V)) => Bool): MultiMap[K, V] = {
-    vl table = _newTable[K, Vector[V]](0)
-    mt size = 0
-    for (pair : this) if (f(pair)) {
-      _addToGroup(table, pair[0], pair[1])
-      size += 1
-    }
-    MultiMap(table, size)
-  }
+  fn filter(f: ((K, V)) => Bool): MultiMap[K, V] = MultiMap.from(_thoseThat(_fresh, f))
 
   fn partition(f: ((K, V)) => Bool): (MultiMap[K, V], MultiMap[K, V]) = {
-    vl fitting = _newTable[K, Vector[V]](0)
-    vl others = _newTable[K, Vector[V]](0)
-    mt size = 0
-    for (pair : this) if (f(pair)) {
-      _addToGroup(fitting, pair[0], pair[1])
-      size += 1
-    }
-    else _addToGroup(others, pair[0], pair[1])
-    (MultiMap(fitting, size), MultiMap(others, _size - size))
+    vl (fitting, others) = _splitBy(_fresh, f)
+    (MultiMap.from(fitting), MultiMap.from(others))
   }
 
   object {

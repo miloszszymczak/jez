@@ -517,11 +517,6 @@ int32_t jez_pg_find(const Array *buffer, int32_t from, int32_t to, int32_t kind)
 int32_t jez_pg_get_int(const Array *buffer, int32_t at) { return (int32_t)pg_get32(BYTES(buffer) + at); }
 int32_t jez_pg_get_short(const Array *buffer, int32_t at) { return pg_get16(BYTES(buffer) + at); }
 
-// Moves what isn't used yet to a new buffer.
-void jez_pg_move(const Array *from, int32_t start, int32_t end, Array *to) { memcpy(to + 1, BYTES(from) + start, (size_t)(end - start)); }
-
-void jez_pg_copy(const Array *from, int32_t start, int32_t end, Array *to, int32_t at) { memcpy(BYTES(to) + at, BYTES(from) + start, (size_t)(end - start)); }
-
 // The text from here up to a 0.
 Text *jez_pg_get_text(const Array *buffer, int32_t at, int32_t end) {
   const char *start = (const char *)BYTES(buffer) + at;
@@ -541,19 +536,6 @@ void jez_pg_random(Array *result) { jez_socket_random(result, result->length); }
 // A number that others read without a lock.
 void jez_pg_publish(Array *number, int64_t value) { __atomic_store_n((int64_t *)(number + 1), value, __ATOMIC_RELEASE); }
 int64_t jez_pg_published(const Array *number) { return __atomic_load_n((const int64_t *)(number + 1), __ATOMIC_ACQUIRE); }
-
-// Whether only one place refers to this. Then whoever has waited for it is gone.
-bool jez_pg_is_alone(const Array *signal) {
-#ifdef JEZ_THREADS
-  int32_t references = __atomic_load_n(&signal->references, __ATOMIC_ACQUIRE);
-#else
-  int32_t references = signal->references;
-#endif
-  return references == 1 || references == -1;
-}
-
-// The same for an element of an array, which takes no reference of its own to look at it.
-bool jez_pg_is_alone_at(const Array *signals, int32_t index) { return jez_pg_is_alone(((Array *const *)(signals + 1))[index]); }
 
 // Reading rows
 

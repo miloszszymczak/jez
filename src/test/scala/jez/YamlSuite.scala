@@ -97,6 +97,18 @@ class YamlSuite extends WorkerChecks:
       "Yaml.read[Int](\"\").isErr" -> "true")
   }
 
+  test("all mistakes at once, and files") {
+    val file = java.nio.file.Files.writeString(java.nio.file.Files.createTempFile("jez", ".yaml"), "host: a\nport: 1\n")
+    lines(config,
+      s"Yaml.validate[Server](${text("host: [1]\nport: many\ntags:\n  - a\n  - {}")}).mapErr(_.map(_.message))" ->
+        "Err(Vector(host: expected a text, found a list (line 1, column 7), port: expected a whole number, found \"many\" (line 2, column 7), tags[1]: expected a text, found an object (line 5, column 5)))",
+      s"Yaml.validate[Server](${text("a: b: c")}).mapErr(_.size)" -> "Err(1)",
+      "Yaml.validate[Int](\"\").mapErr(_.map(_.message))" -> "Err(Vector(expected a whole number, found null (line 1, column 1)))",
+      s"Yaml.validate[Server](${text("host: a")})" -> "Ok(Server(a, 80, Vector()))",
+      s"Yaml.load[Server](\"$file\")" -> "Ok(Server(a, 1, Vector()))",
+      "Yaml.load[Server](\"no such file\").mapErr(_.message)" -> "Err(can't read 'no such file': No such file or directory)")
+  }
+
   test("several documents") {
     val several = text("%YAML 1.2\n---\na: 1\n...\n# next\n---\na: 2\n--- {a: x}\n")
     lines("record One(a: Int)",

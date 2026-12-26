@@ -107,10 +107,10 @@ class FileSuite extends ProgramChecks:
 
   testErrors("fn main(): Unit = print(File(\"a\").path)", "test.jez:1:25: 'File' is not defined")
   testErrors(
-    "import jez.io.{Files, FileError, _file_read as r}\nfn main(): Unit = ()",
+    "import jez.io.{Files, _file_size, _file_read as r}\nfn main(): Unit = ()",
     "test.jez:1:16: the package 'jez.io' has no 'Files'",
-    "test.jez:1:23: 'FileError' is private in the package 'jez.io'",
-    "test.jez:1:34: '_file_read' is private in the package 'jez.io'"
+    "test.jez:1:23: '_file_size' is private in the package 'jez.io'",
+    "test.jez:1:35: '_file_read' is private in the package 'jez.io'"
   )
   testErrors("import jez.io.*\nfn main(): Unit = { _file_text(); File(\"a\").isOpen }", "test.jez:2:21: '_file_text' is not defined", "test.jez:2:35: 'isOpen' is private")
   testErrors("import jez.io.File\nrecord File(n: Int)\nfn main(): Unit = ()", "test.jez:1:15: 'File' is already defined in this file")

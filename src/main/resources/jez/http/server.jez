@@ -66,13 +66,13 @@ class Server(vl port: Int = 8080, vl host: String = "127.0.0.1", vl limits: Http
   // Browsers can only connect from pages of the same host, or from 'origins', such as
   // "https://example.com", or "*" for all. The first of 'protocols' that the client knows
   // is the one for the connection.
-  fn socket(path: String, work: WebSocket => Unit, origins: Vector[String] = Vector(_room[String](0)), protocols: Vector[String] = Vector(_room[String](0))): Unit =
+  fn socket(path: String, work: WebSocket => Unit, origins: Vector[String] = Vector[String](), protocols: Vector[String] = Vector[String]()): Unit =
     route("GET", path, r => _openSocket(r, origins, protocols, work))
 
   // Puts a step around all requests, or those whose path starts with 'under'. It gets
   // the request and a function for the rest of the way. The first step is around all others.
   fn around(step: (Request, Request => Response) => Response, under: String = ""): Unit = {
-    vl parts = if (under.isEmpty || under == "/") Vector(_room[String](0)) else _partsOf(if (under.endsWith("/")) under.take(under.size - 1) else under)
+    vl parts = if (under.isEmpty || under == "/") Vector[String]() else _partsOf(if (under.endsWith("/")) under.take(under.size - 1) else under)
     if (parts.exists(p => p.startsWith("{"))) _stop("'under' can't have names such as in '$under'")
     vl isLate = _state.use { s =>
       if (!s.isRunning) s.steps = s.steps.append(_Step(parts, step))
@@ -110,7 +110,7 @@ class Server(vl port: Int = 8080, vl host: String = "127.0.0.1", vl limits: Http
     open()?
     vl site = _state.use { s =>
       s.isRunning = true
-      s.open = MtSet(_newTable[Long, Unit](0))
+      s.open = MtSet[Long]()
       _Site(s.root, s.steps)
     }
     vl state = _state
@@ -155,16 +155,16 @@ class Server(vl port: Int = 8080, vl host: String = "127.0.0.1", vl limits: Http
 }
 
 class _ServerState(mt certificate: Certificate+) {
-  mt root: _Node = _Node(Map(_newTable[String, _Node](0)), None, None, Vector(_room[_Route](0)))
-  mt steps: Vector[_Step] = Vector(_room[_Step](0))
+  mt root: _Node = _Node(Map[String, _Node](), None, None, Vector[_Route]())
+  mt steps: Vector[_Step] = Vector[_Step]()
   mt listener: Listener+ = None
   mt isRunning = false
   mt isStopped = false
   mt grace: Duration = Duration.zero
   // The numbers of the sockets of all connections. The connections themselves belong
   // only to their work, so that they close when that is cancelled.
-  mt open: MtSet[Long] = MtSet(_newTable[Long, Unit](0))
-  mt sockets: MtMap[Long, _SocketCore] = MtMap(_newTable[Long, _SocketCore](0))
+  mt open: MtSet[Long] = MtSet[Long]()
+  mt sockets: MtMap[Long, _SocketCore] = MtMap[Long, _SocketCore]()
 }
 
 private fn _stopServer(state: Shared[_ServerState], grace: Duration): Unit = state.use { s =>
@@ -189,7 +189,7 @@ private fn _finishAll(state: Shared[_ServerState]): Unit = {
     while (watch.elapsed < grace && state.use { s => !s.open.isEmpty }) sleep(5.milliseconds)
   }
   // These would keep their connections open.
-  state.use { s => s.sockets = MtMap(_newTable[Long, _SocketCore](0)) }
+  state.use { s => s.sockets = MtMap[Long, _SocketCore]() }
 }
 
 // Steps and routes, as they are while the server runs.
@@ -324,7 +324,7 @@ record _Node(written: Map[String, _Node], named: _Node+, rest: _Node+, routes: V
     }
 
   fn _all: Vector[_Route] = {
-    vl none = Vector(_room[_Route](0))
+    vl none = Vector[_Route]()
     routes + written.values.toVector.flatMap(n => n._all) + named.map(n => n._all).getOrElse(none) + rest.map(n => n._all).getOrElse(none)
   }
 
@@ -333,9 +333,9 @@ record _Node(written: Map[String, _Node], named: _Node+, rest: _Node+, routes: V
     if (at == parts.size) routes.map(r => r.method)
     else {
       vl part = parts[at]
-      vl a = written.get(part).map(n => n._methods(parts, at + 1)).getOrElse(Vector(_room[String](0)))
-      vl b = if (part.isEmpty) Vector(_room[String](0)) else named.map(n => n._methods(parts, at + 1)).getOrElse(Vector(_room[String](0)))
-      a + b + rest.map(n => n.routes.map(r => r.method)).getOrElse(Vector(_room[String](0)))
+      vl a = written.get(part).map(n => n._methods(parts, at + 1)).getOrElse(Vector[String]())
+      vl b = if (part.isEmpty) Vector[String]() else named.map(n => n._methods(parts, at + 1)).getOrElse(Vector[String]())
+      a + b + rest.map(n => n.routes.map(r => r.method)).getOrElse(Vector[String]())
     }
 
   fn _answer(request: Request): Response = {
@@ -353,7 +353,7 @@ record _Node(written: Map[String, _Node], named: _Node+, rest: _Node+, routes: V
           }
           case None =>
             vl methods = _methods(parts, 0)
-            if (methods.isEmpty) HttpError(404, "there is nothing at this address").toResponse
+            if (methods.isEmpty) _nothingFound()
             else {
               vl all = (methods + (if (methods.contains("GET")) "HEAD OPTIONS" else "OPTIONS").split(" ")).toSet.toVector.sorted.join(", ")
               if (request.method == "OPTIONS") Response(204, Headers._create("Allow" -> all))
@@ -367,10 +367,10 @@ record _Node(written: Map[String, _Node], named: _Node+, rest: _Node+, routes: V
   }
 }
 
-private vl _nothing = _Node(Map(_newTable[String, _Node](0)), None, None, Vector(_room[_Route](0)))
+private vl _nothing = _Node(Map[String, _Node](), None, None, Vector[_Route]())
 
 private fn _call(route: _Route, request: Request, parts: Vector[String]): Response = {
-  mt params = MtMap(_newTable[String, String](0))
+  mt params = MtMap[String, String]()
   mt isWrong = false
   for (i : 0 until route.parts.size) {
     vl part = route.parts[i]
@@ -402,7 +402,7 @@ private fn _readParts(path: String): Vector[String]+ =
 private fn _partsOf(path: String): Vector[String] = {
   if (!path.startsWith("/")) _stop("the path '$path' has to start with '/'")
   vl parts = path.drop(1).split("/")
-  mt names = MtSet(_newTable[String, Unit](0))
+  mt names = MtSet[String]()
   for (i : 0 until parts.size) {
     vl part = parts[i]
     if (part.startsWith("{") && part.endsWith("}")) {

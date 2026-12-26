@@ -2,8 +2,8 @@
 // or that a program gives. The code of 'jez.json' does the rest.
 
 import jez.json.{
-  Json, JsonError, _json_allow_special, _json_done, _json_failed, _json_finish, _json_keep_bytes, _json_keep_input, _json_open, _json_path,
-  _json_put_raw, _json_reason, _json_size, _json_start_special, _readAny, _textFrom
+  Json, JsonError, _Extra, _Reading, _json_done, _json_failed, _json_keep_bytes, _json_keep_input, _json_path, _json_put_raw, _json_reason,
+  _json_size, _json_start_special, _readAll
 }
 
 // What the type parameters below require. The compiler checks it by looking at the type.
@@ -45,75 +45,59 @@ record AvroSchema(_text: String) {
   }
 }
 
-enum Avro {
-  // Only the functions below are of use.
-  case _None
+object Avro {
+  fn schemaOf[T: _AvroWritten]: AvroSchema = AvroSchema(_schemaAvro[T]())
 
-  object {
-    fn schemaOf[T: _AvroWritten]: AvroSchema = AvroSchema(_schemaAvro[T]())
-
-    // The schema in a file.
-    fn schemaIn(path: String): Result[AvroSchema, Error] = {
-      vl state = Array.fill(5, 0L)
-      vl problem = _file_open(path, true, state)
-      if (problem.nonEmpty) Err(_avroError("can't read '$path': $problem"))
-      else {
-        vl isWhole = state[4] != 0L
-        vl waiting = _fullBytes(if (isWhole) state[2].toInt else 0)
-        if (isWhole) _file_bytes(waiting)
-        vl group = _fileGroup(path, state, _FileGroup(waiting, 0, _room[Int](0), 0, ""), true, (bytes, from, isLast, ends) => _avro_split(bytes, from, isLast, 131072, ends))
-        vl start = _avroStart(path, group)
-        if (group._problem.nonEmpty) Err(_avroError("can't read '$path': ${group._problem}"))
-        else if (start._problem.nonEmpty) Err(_avroError(start._problem))
-        else Ok(AvroSchema(start._note))
-      }
+  // The schema in a file.
+  fn schemaIn(path: String): Result[AvroSchema, Error] = {
+    vl state = Array.fill(5, 0L)
+    vl problem = _file_open(path, true, state)
+    if (problem.nonEmpty) Err(_avroError("can't read '$path': $problem"))
+    else {
+      vl isWhole = state[4] != 0L
+      vl waiting = _fullBytes(if (isWhole) state[2].toInt else 0)
+      if (isWhole) _file_bytes(waiting)
+      vl group = _fileGroup(path, state, _FileGroup(waiting, 0, _room[Int](0), 0, ""), true, (bytes, from, isLast, ends) => _avro_split(bytes, from, isLast, 131072, ends))
+      vl start = _avroStart(path, group)
+      if (group._problem.nonEmpty) Err(_avroError("can't read '$path': ${group._problem}"))
+      else if (start._problem.nonEmpty) Err(_avroError(start._problem))
+      else Ok(AvroSchema(start._note))
     }
+  }
 
-    // Reads a value from its bytes alone. 'writer' is the schema that they were written with, if it isn't the one of the type.
-    fn read[T: _AvroReadable](bytes: Bytes, writer: AvroSchema+ = None): Result[T, JsonError] = {
-      vl own = _schemaAvro[T]()
-      _readFrom[T](bytes, 0, writer match {
-        case Some(schema) => schema._text
-        case None         => own
-      }, own)
+  // Reads a value from its bytes alone. 'writer' is the schema that they were written with, if it isn't the one of the type.
+  fn read[T: _AvroReadable](bytes: Bytes, writer: AvroSchema+ = None): Result[T, JsonError] = {
+    vl own = _schemaAvro[T]()
+    _readFrom[T](bytes, 0, writer match {
+      case Some(schema) => schema._text
+      case None         => own
+    }, own)
+  }
+
+  // Reads what 'toAvroMessage' writes. 'writers' are the schemas that others could have used.
+  fn readMessage[T: _AvroReadable](bytes: Bytes, writers: Vector[AvroSchema] = Vector[AvroSchema]()): Result[T, JsonError] = {
+    vl own = _schemaAvro[T]()
+    _writerOf(bytes) match {
+      case None => Err(_avroError("this is not a message of Avro"))
+      case Some(wanted) =>
+        if (wanted == AvroSchema(own).fingerprint) _readFrom[T](bytes, 10, own, own)
+        else writers.find(one => one.fingerprint == wanted) match {
+          case Some(schema) => _readFrom[T](bytes, 10, schema._text, own)
+          case None         => Err(_avroError("the message was written with an unknown schema, whose fingerprint is $wanted"))
+        }
     }
+  }
 
-    // Reads what 'toAvroMessage' writes. 'writers' are the schemas that others could have used.
-    fn readMessage[T: _AvroReadable](bytes: Bytes, writers: Vector[AvroSchema] = Vector(_room[AvroSchema](0))): Result[T, JsonError] = {
-      vl own = _schemaAvro[T]()
-      _writerOf(bytes) match {
-        case None => Err(_avroError("this is not a message of Avro"))
-        case Some(wanted) =>
-          if (wanted == AvroSchema(own).fingerprint) _readFrom[T](bytes, 10, own, own)
-          else writers.find(one => one.fingerprint == wanted) match {
-            case Some(schema) => _readFrom[T](bytes, 10, schema._text, own)
-            case None         => Err(_avroError("the message was written with an unknown schema, whose fingerprint is $wanted"))
-          }
-      }
-    }
+  // The fingerprint of the schema that a message was written with.
+  fn messageFingerprint(bytes: Bytes): Long+ = _writerOf(bytes)
 
-    // The fingerprint of the schema that a message was written with.
-    fn messageFingerprint(bytes: Bytes): Long+ = _writerOf(bytes)
+  // The same with a 'Json', for programs that only know the schema when they run.
+  fn toJson(bytes: Bytes, schema: AvroSchema): Result[Json, JsonError] = _decoded(bytes, 0, schema._text, "").flatMap(text => _readMade[Json](text))
 
-    // The same with a 'Json', for programs that only know the schema when they run.
-    fn toJson(bytes: Bytes, schema: AvroSchema): Result[Json, JsonError] = _decoded(bytes, 0, schema._text, "") match {
-      case Err(error) => Err(error)
-      case Ok(text) => {
-        vl reader = _fullBytes(_json_size())
-        _json_open(reader, text, 10000, false, true)
-        _json_allow_special(reader)
-        vl value = _readAny(reader, Array.fill(256, ""))
-        vl result = if (_json_finish(reader)) Ok(value) else Err(JsonError(_json_reason(reader), _json_path(reader), 0, 0))
-        _json_keep_input(text)
-        result
-      }
-    }
-
-    fn fromJson(value: Json, schema: AvroSchema): Result[Bytes, JsonError] = {
-      _json_start_special()
-      _writeJson[Json](value, true)
-      _encoded(_json_done(), schema._text)
-    }
+  fn fromJson(value: Json, schema: AvroSchema): Result[Bytes, JsonError] = {
+    _json_start_special()
+    _writeJson[Json](value, true)
+    _encoded(_json_done(), schema._text)
   }
 }
 
@@ -126,7 +110,7 @@ extension [T: _AvroWritten](value: T) {
       case Ok(bytes) => bytes
       case Err(error) => {
         _stop("this can't be written in Avro: ${error.message}")
-        Vector(_room[Byte](0))
+        Vector[Byte]()
       }
     }
   }
@@ -169,22 +153,12 @@ fn _decoded(bytes: Bytes, from: Int, writer: String, reader: String): Result[Str
   if (numbers[0] == 0L) Ok(text) else Err(_placedError(text, numbers[1].toInt))
 }
 
-fn _readFrom[T](bytes: Bytes, from: Int, writer: String, reader: String): Result[T, JsonError] = _decoded(bytes, from, writer, reader) match {
-  case Err(error) => Err(error)
-  case Ok(text) => {
-    vl input = _fullBytes(_json_size())
-    _json_open(input, text, 10000, false, true)
-    _json_allow_special(input)
-    vl value = _readJson[T](input)
-    vl isRight = _json_finish(input)
-    vl result = value match {
-      case Some(found) if isRight => Ok(found)
-      case _                      => Err(JsonError(_json_reason(input), _json_path(input), 0, 0))
-    }
-    _json_keep_input(text)
-    result
-  }
-}
+fn _readFrom[T](bytes: Bytes, from: Int, writer: String, reader: String): Result[T, JsonError] =
+  _decoded(bytes, from, writer, reader).flatMap(text => _readMade[T](text))
+
+// The text comes from Avro, so a line and a column would say nothing.
+fn _readMade[T](text: String): Result[T, JsonError] =
+  _readAll[T](text, _Reading(10000, false, true, _Extra.Special), reader => JsonError(_json_reason(reader), _json_path(reader), 0, 0))
 
 fn _encoded(json: String, schema: String): Result[Bytes, JsonError] = {
   vl numbers = Array.fill(2, 0L)
@@ -307,19 +281,19 @@ fn _writeAvro[T](path: String, codec: AvroCodec = AvroCodec.Deflate, schema: Avr
   }
 }
 
-fn _avro_check(schema: String): String = _native
-fn _avro_canonical(schema: String): String = _native
-fn _avro_fingerprint(canonical: String): Long = _native
-fn _avro_can_read(reader: String, writer: String): String = _native
-fn _avro_decode(bytes: Array[Byte], from: Int, writer: String, reader: String, numbers: Array[Long]): String = _native
-fn _avro_encode(json: String, schema: String, numbers: Array[Long]): String = _native
-fn _avro_start(bytes: Array[Byte], numbers: Array[Int]): String = _native
-fn _avro_split(bytes: Array[Byte], from: Int, isLast: Bool, size: Int, ends: Array[Int]): Int = _native
-fn _avro_open_block(bytes: Array[Byte], from: Int, to: Int, start: Array[Int], numbers: Array[Long]): String = _native
-fn _avro_rows(numbers: Array[Long], writer: String, reader: String): String = _native
-fn _avro_close_block(numbers: Array[Long]): Unit = _native
-fn _avro_open_row(reader: Array[Byte], rows: String, from: Int): Int = _native
-fn _avro_encode_rows(json: String, schema: String): String = _native
-fn _avro_pack(parts: Array[String], codec: Int, sync: String): String = _native
-fn _avro_sync(): String = _native
-fn _avro_header(schema: String, codec: Int, sync: String): String = _native
+fn _avro_check(schema: String): String = _native("local")
+fn _avro_canonical(schema: String): String = _native("local")
+fn _avro_fingerprint(canonical: String): Long = _native("local")
+fn _avro_can_read(reader: String, writer: String): String = _native("local")
+fn _avro_decode(bytes: Array[Byte], from: Int, writer: String, reader: String, numbers: Array[Long]): String = _native("local")
+fn _avro_encode(json: String, schema: String, numbers: Array[Long]): String = _native("local")
+fn _avro_start(bytes: Array[Byte], numbers: Array[Int]): String = _native("local")
+fn _avro_split(bytes: Array[Byte], from: Int, isLast: Bool, size: Int, ends: Array[Int]): Int = _native("local")
+fn _avro_open_block(bytes: Array[Byte], from: Int, to: Int, start: Array[Int], numbers: Array[Long]): String = _native("local")
+fn _avro_rows(numbers: Array[Long], writer: String, reader: String): String = _native("local")
+fn _avro_close_block(numbers: Array[Long]): Unit = _native("local")
+fn _avro_open_row(reader: Array[Byte], rows: String, from: Int): Int = _native("local")
+fn _avro_encode_rows(json: String, schema: String): String = _native("local")
+fn _avro_pack(parts: Array[String], codec: Int, sync: String): String = _native("local")
+fn _avro_sync(): String = _native("local")
+fn _avro_header(schema: String, codec: Int, sync: String): String = _native("local")

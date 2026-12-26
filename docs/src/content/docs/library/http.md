@@ -246,7 +246,7 @@ record Order(id: Int, item: String)
 fn main(): Result[Unit, Error] = {
   vl server = Server(port = 0)
   server.post("/size") { (body: Stream[Bytes]) =>
-    body.fold(0L, (n, part) => n + part.size.toLong).map(n => "$n bytes").mapErr(e => HttpError(400, e.message))
+    body.foldLeft(0L, (n, part) => n + part.size.toLong).map(n => "$n bytes").mapErr(e => HttpError(400, e.message))
   }
   server.post("/orders") { (orders: Stream[Order]) => orders.filter(o => o.item != "tea") }
   vl address = server.open()?
@@ -257,7 +257,7 @@ fn main(): Result[Unit, Error] = {
   print(client.send(Request.ofStream("POST", "/size", parts))?.text?)
   vl orders = Stream(Order(1, "tea"), Order(2, "milk"))
   vl answer = client.stream(Request.ofJsonStream("POST", "/orders", orders))?
-  answer.jsonStream[Order]().each(o => print(o))?
+  answer.jsonStream[Order]().foreach(o => print(o))?
   server.stop()
   running.await()?
   Ok(())
@@ -343,8 +343,8 @@ fn main(): Result[Unit, Error] = {
   vl room = Topic[String]()
   server.socket("/chat/{name}") { socket =>
     vl name = socket.request.params["name"]
-    vl news = Future { room.stream.each(text => { socket.send(text); () }) }
-    socket.texts.each(text => room.send("$name: $text"))
+    vl news = Future { room.stream.foreach(text => { socket.send(text); () }) }
+    socket.texts.foreach(text => room.send("$name: $text"))
     news.cancel()
   }
   vl address = server.open()?
@@ -355,7 +355,7 @@ fn main(): Result[Unit, Error] = {
   vl ben = client.socket("/chat/ben")?
   while (room.readers < 2) sleep(1.milliseconds)
   anna.send("hello")
-  print(ben.texts.first())
+  print(ben.texts.headOption())
   ben.send("hi")
   print(anna.texts.take(2).toVector())
   anna.close()
@@ -421,7 +421,7 @@ A client also knows the addresses `wss://…`, `http://…` and `https://…`. I
 
 ## Clients
 
-`Client(base, timeout = 30.seconds, headers = Headers(), limits = HttpLimits(), redirects = 10, trust = None)` puts `base` before each path. A path can also be a complete address, and without a `base` it has to be.
+`Client(base, timeout = 30.seconds, headers = Headers(), limits = HttpLimits(), redirects = 10, trust = None)` puts `base` before each path, so with `https://a.example/v1` the path `/users` is `https://a.example/v1/users`. A path can also be a complete address, and without a `base` it has to be.
 
 | | |
 | --- | --- |
@@ -435,6 +435,7 @@ All but `send` give an `HttpError` for a status from 400 on. Its `response` is w
 - **Connections stay open** for up to 30 seconds and are used again. Several `Future`s can share a client.
 - **Answers with gzip** are asked for and unpacked, up to the limit `bodySize`.
 - **`timeout` is for all of a request,** with connecting, redirects and the whole answer.
+- **Redirects** are followed, up to 10. After 303, and for a `POST` after 301 or 302, the client goes on with `GET` and without a body. After 307 and 308, it sends the same request again. It can't do that with a body in parts, so then it gives back the answer with the redirect.
 - **`headers` only go to the server of `base`,** so a key for it is safe there. After a redirect to another server, `Authorization` and `Cookie` aren't sent either.
 - **If a connection that was open already ends without an answer,** the client tries once more with a new one. It doesn't do that for `POST` and `PATCH`, because the server could have done the work.
 

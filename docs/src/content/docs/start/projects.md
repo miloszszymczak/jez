@@ -27,12 +27,19 @@ They work in the folder of the project and in all folders inside it.
 | --- | --- |
 | `jez run` | Compiles the program and runs it. What follows a `--` are its arguments, as in `jez run -- fast`. |
 | `jez build` | Writes the executable to `build/shop` |
-| `jez check` | Looks for errors in all files, also in those that the program doesn't use |
+| `jez check` | Looks for errors in all files, also in those that the program doesn't use, and in [what only shows later](#what-check-finds) |
 | `jez add`, `jez remove`, `jez update` | Change which [packages of others](/jez/start/packages/) the project uses |
 | `jez sql check`, `jez sql migrate` | Compare the queries of the project with its [database](/jez/library/sql/#checking-queries), and bring that up to date |
 | `jez test` | Runs the [tests](/jez/start/tests/) |
 
 `jez run` and `jez build` take `--release` too. `jez run src/tools/clean.jez` runs another program of the project.
+
+### What check finds
+
+- **`jez check`** reads all files with their tests. It reports wrong syntax and types, warnings, and what only shows when functions become machine code, such as changeable data that two `Future`s would share. It looks at functions with type parameters as if they were for `Int`. Those whose types need a certain trait are only looked at this closely once a program or a test uses them.
+- **`jez check file.jez`** looks at the program that starts in this file, and at what that uses.
+- **`jez sql check`** compares the queries with the database.
+- None of them runs the program. `jez test` does that with the tests.
 
 ## `project.jp`
 

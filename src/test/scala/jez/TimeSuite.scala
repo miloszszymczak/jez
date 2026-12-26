@@ -39,7 +39,7 @@ class TimeSuite extends ProgramChecks:
       |print("${5.seconds - 90.seconds} ${-(1.nanoseconds)} ${-1500.milliseconds} ${Duration.zero} ${0.1.seconds + 0.2.seconds}")
       |print("${90.minutes * 3} ${10.seconds / 4} ${-(10.seconds) / 3} ${10.seconds / -3} ${3.hours.ratio(90.minutes)}")
       |print("${36.hours.toDays} ${36.hours.toHours} ${100.seconds.toMinutes} ${1500.milliseconds.toSeconds} ${-1500.milliseconds.toSeconds}")
-      |print("${-1500.milliseconds.toMillis} ${1.seconds.toMicros} ${-1.nanoseconds.toNanos} ${2.hours.toNanos}")
+      |print("${-1500.milliseconds.toMilliseconds} ${1.seconds.toMicroseconds} ${-1.nanoseconds.toNanoseconds} ${2.hours.toNanoseconds}")
       |print("${1.hours > 59.minutes} ${60.minutes == 1.hours} ${-1.nanoseconds < Duration.zero} ${(-5).seconds.abs} ${(-5).seconds.isNegative}")
       |print(Vector(3.seconds, 1.hours, 2.nanoseconds).sorted)
       |print(Map(60.seconds -> "a")[1.minutes])
@@ -54,6 +54,32 @@ class TimeSuite extends ProgramChecks:
     "true true true PT5S true",
     "Vector(PT0.000000002S, PT3S, PT1H)", "a", "7"
   )
+
+  testBody(
+    "the longest lengths in small units",
+    """vl longest = 9223372036L.seconds + 854775807.nanoseconds
+      |vl least = -(longest + 1.nanoseconds)
+      |print("${9223372036L.seconds.toNanoseconds} ${longest.toNanoseconds} ${least.toNanoseconds} ${(-longest).toNanoseconds}")
+      |vl wide = 9223372036854L.seconds + 775807.microseconds
+      |vl low = -(wide + 1.microseconds)
+      |print("${wide.toMicroseconds} ${low.toMicroseconds} ${(low - 999.nanoseconds).toMicroseconds} ${(wide + 999.nanoseconds).toMicroseconds}")"""
+  )(
+    "9223372036000000000 9223372036854775807 -9223372036854775808 -9223372036854775807",
+    "9223372036854775807 -9223372036854775808 -9223372036854775808 9223372036854775807"
+  )
+
+  test("lengths that don't fit in a Long") {
+    for
+      (text, unit) <- List(
+        "(9223372036L.seconds + 854775808.nanoseconds).toNanoseconds" -> "nanoseconds", "(-(9223372036L.seconds) - 854775809.nanoseconds).toNanoseconds" -> "nanoseconds",
+        "(9223372036854L.seconds + 775808.microseconds).toMicroseconds" -> "microseconds", "(-(9223372036854L.seconds) - 775809.microseconds).toMicroseconds" -> "microseconds"
+      )
+      mode <- BuildMode.values
+    do
+      val found = run(program(s"print($text)"), mode)
+      assertEquals((found.status, found.output), (1, ""), text)
+      assert(found.errors.contains(s"the $unit of this Duration don't fit in Long"), found.errors)
+  }
 
   testBody(
     "periods",
@@ -194,7 +220,7 @@ class TimeSuite extends ProgramChecks:
        |  vl at = Instant.ofSeconds(s) + n.nanoseconds
        |  vl length = d.nanoseconds
        |  vl end = at + length
-       |  print("$$at $${end.utc} $${end - at == length} $${end - length == at} $${at.toMillis} $${length.abs * 7} $${length.toMillis} $${(length / 3).toNanos}")
+       |  print("$$at $${end.utc} $${end - at == length} $${end - length == at} $${at.toMilliseconds} $${length.abs * 7} $${length.toMilliseconds} $${(length / 3).toNanoseconds}")
        |}"""
   ) {
     moments.map { (s, n, d) =>
@@ -454,6 +480,6 @@ class TimeSuite extends ProgramChecks:
       |vl first = watch.restart()
       |vl second = watch.elapsed
       |print("${first >= 30.milliseconds} ${first < 20.seconds} ${second < first} ${Instant.now() - start >= 29.milliseconds}")
-      |print("${start > Instant.ofSeconds(1700000000L)} ${start.floor(1.hours) <= start} ${Instant.ofMillis(-1L)} ${Instant.epoch}")
-      |print("${Instant.ofMillis(1999L).floor(1.seconds)} ${Instant.ofMillis(1999L).floor(250.milliseconds)} ${Instant.ofMillis(-1L).floor(24.hours)}")"""
+      |print("${start > Instant.ofSeconds(1700000000L)} ${start.floor(1.hours) <= start} ${Instant.ofMilliseconds(-1L)} ${Instant.epoch}")
+      |print("${Instant.ofMilliseconds(1999L).floor(1.seconds)} ${Instant.ofMilliseconds(1999L).floor(250.milliseconds)} ${Instant.ofMilliseconds(-1L).floor(24.hours)}")"""
   )("true true true true", "true true 1969-12-31T23:59:59.999Z 1970-01-01T00:00:00Z", "1970-01-01T00:00:01Z 1970-01-01T00:00:01.750Z 1969-12-31T00:00:00Z")

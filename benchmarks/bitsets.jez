@@ -1,5 +1,6 @@
 // Finds prime numbers, and changes and combines sets of numbers.
 import jez.collections.BitSet
+import measure.rounds
 
 fn primes(limit: Int): BitSet = {
   mt result = BitSet.from(2 until limit)
@@ -21,4 +22,4 @@ fn round(seed: Int): Long = {
   sum + all.size.toLong
 }
 
-fn main(): Unit = for (i : 0 until 40) print(round(i))
+fn main(): Unit = rounds(i => round(i))

@@ -6,10 +6,10 @@ Values that arrive over time, with steps on them, as WebFlux's `Flux` has. Then 
 
 - **`Stream[T]` is a package, `jez.stream`.** It needs `jez.time`, and most programs need neither.
 - **The reader pulls.** Each step asks the one before it for the next element, so nothing is read before someone wants it, and memory stays small. A stream does nothing until something reads it, and reading it again starts again.
-- **Errors end a stream.** So whatever reads one gives back a `Result`: `stream.each(x => …)?`. Steps can fail with `tryMap`, try again with `retry`, and go on with something else with `recover`.
+- **Errors end a stream.** So whatever reads one gives back a `Result`: `stream.foreach(x => …)?`. Steps can fail with `tryMap`, try again with `retry`, and go on with something else with `recover`.
 - **No `for (x : stream)`,** because the error would have no place.
 - **Steps that do several things at once are written out:** `mapParallel(8, f)`, `merge`, `ahead(100)`. All others run in the reader's `Future`. What nobody reads any more is cancelled.
-- **Functions in steps can't use changeable data from outside,** as in a `Future`. `each` and `fold` can, because they run where they are called.
+- **Functions in steps can't use changeable data from outside,** as in a `Future`. `foreach` and `foldLeft` can, because they run where they are called.
 - **No `Mono` and no general `Monad`.** A `Future` and a `Result` with `?` do that already.
 
 ## Stages

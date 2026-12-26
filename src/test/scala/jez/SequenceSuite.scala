@@ -55,6 +55,30 @@ class SequenceSuite extends ProgramChecks:
       |print(adders[2](40))""".stripMargin
   )("Array(x, x, x)", "Array()", "Array(0, 1, 4, 9, 16)", "Array(0, 0, 1, 1)", "Array(Array(0, 0), Array(7, 0))", "Array(1, 2, 3)", "Array(1, 1)", "42")
 
+  testProgram(
+    "patterns that cover all lengths",
+    """fn count(v: Vector[Int]): Int = v match {
+      |  case Vector() => 0
+      |  case Vector(x, rest*) => 1 + count(rest)
+      |}
+      |fn ends(a: Array[Bool]): String = a match {
+      |  case Array() | Array(_) => "short"
+      |  case Array(true, _, _*) => "true"
+      |  case Array(false, others*) => "false and ${others.size}"
+      |}
+      |fn both(a: List[Int], b: MtVector[Int+]): Int = (a, b) match {
+      |  case (List(), MtVector()) => 0
+      |  case (List(x, _*), MtVector()) => x
+      |  case (_, MtVector(Some(y), _*)) => y
+      |  case (_, MtVector(None, rest*)) => rest.size
+      |}
+      |fn main(): Unit = {
+      |  print(count(Vector(4, 5, 6)))
+      |  print("${ends(Array(true))} ${ends(Array(true, false))} ${ends(Array(false, true, true))}")
+      |  print("${both(List(), MtVector())} ${both(List(3), MtVector())} ${both(List(), MtVector(Some(7)))} ${both(List(1), MtVector(None, None))}")
+      |}""".stripMargin
+  )("3", "short true false and 2", "0 3 7 1")
+
   testBody(
     "compare arrays by content",
     """vl xs = Array("a", "b")

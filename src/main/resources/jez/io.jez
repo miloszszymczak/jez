@@ -9,7 +9,7 @@ class File(vl path: String) {
 
   fn read(): Result[String, Error] = {
     vl problem = _file_read(path, true)
-    if (problem.isEmpty) Ok(_file_text()) else Err(FileError("can't read '$path': $problem"))
+    if (problem.isEmpty) Ok(_file_text()) else Err(_FileError("can't read '$path': $problem"))
   }
 
   // Accepts any file.
@@ -21,23 +21,25 @@ class File(vl path: String) {
       _resize(bytes, size)
       _file_bytes(bytes)
       Ok(Vector(bytes))
-    } else Err(FileError("can't read '$path': $problem"))
+    } else Err(_FileError("can't read '$path': $problem"))
   }
 
   // The first call of these two replaces what is in the file, and later ones add to it.
   fn write(text: String): Result[Unit, Error] = _written(_file_write(path, text, isOpen))
   fn writeBytes(bytes: Bytes): Result[Unit, Error] = _written(_file_write_bytes(path, bytes._toArray, isOpen))
 
+  // These keep what is in the file, also what another program has written.
+  fn append(text: String): Result[Unit, Error] = _written(_file_write(path, text, true))
+  fn appendBytes(bytes: Bytes): Result[Unit, Error] = _written(_file_write_bytes(path, bytes._toArray, true))
+
   fn _written(problem: String): Result[Unit, Error] =
     if (problem.isEmpty) {
       isOpen = true
       Ok(())
-    } else Err(FileError("can't write '$path': $problem"))
+    } else Err(_FileError("can't write '$path': $problem"))
 
   fn close(): Unit = isOpen = false
 }
-
-private record FileError(message: String) extends Error
 
 // Reads a file and keeps it for '_file_text' or '_file_bytes'. This and the
 // functions that write return an empty string, or what went wrong.

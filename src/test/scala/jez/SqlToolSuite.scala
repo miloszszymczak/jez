@@ -103,3 +103,45 @@ class SqlToolSuite extends Databases:
     Files.delete(folder.resolve("m/7_c.sql"))
     assertEquals(migrated("c.sql" -> ""), "Err('m/c.sql' needs a name with a number, such as '001_users.sql')")
   }
+
+  project.test("concurrent migrations keep the same session through a nontransactional command") { folder =>
+    write(folder, "m/1_init.sql", "create table applied (id int)")
+    write(folder, "m/2_once.sql", "-- no transaction\ninsert into applied select 1 from pg_sleep(0.3)")
+    val body = s"""vl other = Postgres.open(address, connections = 1)?
+                  |vl one = Future { db.migrate("$folder/m").mapErr(e => e.message) }
+                  |vl two = Future { other.migrate("$folder/m").mapErr(e => e.message) }
+                  |print(one.await().isOk)
+                  |print(two.await().isOk)
+                  |print(db.one[Long]("select count(*) from applied")?)
+                  |print(other.migrate("$folder/m")?)
+                  |db.run("update jez_migrations set checksum = 'pending:test' where name = '2_once.sql'")?
+                  |print(other.migrate("$folder/m").isErr)
+                  |print(other.one[Long]("select count(*) from applied")?)""".stripMargin
+    val out = run(withDatabase(16, body), BuildMode.Development)
+    assertEquals(out, Outcome(0, lines(List("true", "true", "1", "Vector()", "true", "1")), ""))
+  }
+
+  project.test("a migration whose connection ends before its success is recorded") { folder =>
+    write(folder, "m/1_init.sql", "create table halfway (id int)")
+    // The insert counts, and then the server ends the connection.
+    write(folder, "m/2_once.sql", "-- no transaction\ninsert into halfway values (1); commit; select pg_terminate_backend(pg_backend_pid())")
+    write(folder, "m/3_more.sql", "insert into halfway values (2)")
+    val body = s"""vl one = Postgres.open(address, connections = 1)?
+                  |fn told[T](r: Result[T, Error]): String = r match { case Ok(x) => "$$x"; case Err(e) => e.message.split("/m/").last }
+                  |print(one.migrate("$folder/m").isErr)
+                  |// The pool goes on with a new connection, and the lock is free.
+                  |print(one.all[Int]("select id from halfway")?)
+                  |print(one.one[Bool]("select pg_try_advisory_lock(7236837) and pg_advisory_unlock(7236837)")?)
+                  |// Nobody runs it again, or what comes after it.
+                  |print(told(one.migrate("$folder/m")))
+                  |print(told(db.migrate("$folder/m")))
+                  |print(one.one[Long]("select count(*) from halfway")?)
+                  |// Someone has looked, and says that it is done.
+                  |db.run("update jez_migrations set checksum = substr(checksum, 9) where checksum like 'pending:%'")?
+                  |print(told(one.migrate("$folder/m")))
+                  |print(told(one.migrate("$folder/m")))
+                  |print(one.all[Int]("select id from halfway order by id")?)""".stripMargin
+    val out = run(withDatabase(15, body), BuildMode.Development)
+    val unfinished = "check the unfinished migration '2_once.sql' before continuing"
+    assertEquals(out, Outcome(0, lines(List("true", "Vector(1)", "true", unfinished, unfinished, "1", "Vector(3_more.sql)", "Vector()", "Vector(1, 2)")), ""))
+  }

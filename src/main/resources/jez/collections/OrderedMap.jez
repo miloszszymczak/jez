@@ -18,7 +18,7 @@ record OrderedMap[K, V](
     }
     result
   }
-  fn _write(name: String): Unit = _writeEntries(toMap._table, name)
+  fn _write(name: String): Unit = _writePairs(_fresh, name)
 
   fn [](key: K): V = get(key) match {
     case Some(value) => value
@@ -94,17 +94,11 @@ record OrderedMap[K, V](
     result
   }
 
-  fn filter(f: ((K, V)) => Bool): OrderedMap[K, V] = {
-    mt result = OrderedMap[K, V]()
-    for (pair : this) if (f(pair)) result = result.append(pair)
-    result
-  }
+  fn filter(f: ((K, V)) => Bool): OrderedMap[K, V] = OrderedMap.from(_thoseThat(_fresh, f))
 
   fn partition(f: ((K, V)) => Bool): (OrderedMap[K, V], OrderedMap[K, V]) = {
-    mt fitting = OrderedMap[K, V]()
-    mt others = OrderedMap[K, V]()
-    for (pair : this) if (f(pair)) fitting = fitting.append(pair) else others = others.append(pair)
-    (fitting, others)
+    vl (fitting, others) = _splitBy(_fresh, f)
+    (OrderedMap.from(fitting), OrderedMap.from(others))
   }
 
   fn take(count: Int): OrderedMap[K, V] = {

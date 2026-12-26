@@ -1,4 +1,6 @@
 // Whole-number arithmetic: counts the steps of the Collatz sequences.
+import measure.rounds
+
 fn steps(start: Long): Int = {
   mt n = start
   mt count = 0
@@ -20,9 +22,5 @@ fn round(): Long = {
 }
 
 fn main(): Unit = {
-  mt i = 0
-  while (i < 40) {
-    print(round())
-    i += 1
-  }
+  rounds(_ => round())
 }

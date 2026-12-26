@@ -98,7 +98,7 @@ class DataSuite extends ProgramChecks:
     "Point(1, 2).copy(y = 5)" -> "Point(1.0, 5.0)",
     "Point(1, 2) == Point(1, 2)" -> "true",
     "Point(1, 2) != Point(1, 3)" -> "true",
-    "Point(0.0 / 0) == Point(0.0 / 0)" -> "false"
+    "Point(0.0 / 0) == Point(0.0 / 0)" -> "true"
   )
 
   testProgram(

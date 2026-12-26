@@ -103,15 +103,10 @@ private final class ProgramCancelling(program: Program):
       case Expr.Call(name, args) if waiting(name) =>
         val tpe = byName(name).result
         val (found, value) = (newName(), newName())
-        Expr.Let(
-          found,
-          Expr.Call(inner(name), args),
-          Expr.If(
-            Expr.Binary(BinaryOp.Equal, Expr.CaseOf(Expr.Local(found)), Expr.Int32Const(0)),
-            Expr.Let(value, Expr.Field(Expr.Local(found), 0, 0), Expr.Local(value)),
-            cancelled(tpe).getOrElse(Expr.Stop("jez has a mistake: this can't be cancelled"))
-          )
-        )
+        val isFinished = Expr.Binary(BinaryOp.Equal, Expr.CaseOf(Expr.Local(found)), Expr.Int32Const(0))
+        val result = Expr.Let(value, Expr.Field(Expr.Local(found), 0, 0), Expr.Local(value))
+        val goesOn = cancelled(tpe).fold(Expr.Then(Expr.If(isFinished, Expr.UnitConst, Expr.Stop("jez has a mistake: this can't be cancelled")), result))(Expr.If(isFinished, result, _))
+        Expr.Let(found, Expr.Call(inner(name), args), goesOn)
       case Expr.Call(name, _) if externals(name) =>
         val tpe = program.externals.find(_.name == name).get.result
         cancelled(tpe).fold(changed) { result =>

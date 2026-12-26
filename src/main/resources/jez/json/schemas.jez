@@ -41,11 +41,11 @@ record _Rules(_rules: Vector[_Rule], _scope: Int, _looksBack: Bool)
 
 record JsonSchema(_nodes: Vector[_Rules], _anchors: Vector[Map[String, Int]], _root: Int, _json: Json) {
   object {
-    fn parse(text: String, formats: Bool = false, schemas: Map[String, Json] = _noKeys[Json]()): Result[JsonSchema, JsonError] =
+    fn parse(text: String, formats: Bool = false, schemas: Map[String, Json] = Map[String, Json]()): Result[JsonSchema, JsonError] =
       Json.parse(text).flatMap(json => JsonSchema.from(json, formats, schemas))
 
     // 'schemas' has those that '$ref' can find by their address. Nothing is loaded from elsewhere.
-    fn from(json: Json, formats: Bool = false, schemas: Map[String, Json] = _noKeys[Json]()): Result[JsonSchema, JsonError] = {
+    fn from(json: Json, formats: Bool = false, schemas: Map[String, Json] = Map[String, Json]()): Result[JsonSchema, JsonError] = {
       vl builder = _SchemaBuilder(schemas, formats)
       vl root = builder.build(json)
       if (builder.reason.nonEmpty) Err(JsonError(builder.reason, builder.place, 0, 0))
@@ -429,13 +429,10 @@ fn _listed(values: Vector[Json]): String =
 
 // Building
 
-fn _noKeys[V](): Map[String, V] = Map(_newTable[String, V](0))
-fn _noItems[T](): Vector[T] = Vector(_room[T](0))
-
 // A schema with an address of its own. The places in it are JSON Pointers.
 class _SchemaScope(vl uri: String, vl root: Json, vl vocabulary: Int, vl shown: String) {
-  mt named: Map[String, String] = _noKeys[String]()
-  mt dynamic: Map[String, String] = _noKeys[String]()
+  mt named: Map[String, String] = Map[String, String]()
+  mt dynamic: Map[String, String] = Map[String, String]()
 }
 
 record _Work2(_scope: Int, _pointer: String, _json: Json, _node: Int)
@@ -448,8 +445,8 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
   mt reason: String = ""
   mt place: String = ""
   private mt scopes: Array[_SchemaScope] = _room[_SchemaScope](4)
-  private mt places: Map[String, Int] = _noKeys[Int]()
-  private mt known: Map[String, Int] = _noKeys[Int]()
+  private mt places: Map[String, Int] = Map[String, Int]()
+  private mt known: Map[String, Int] = Map[String, Int]()
   private mt waiting: Array[_Work2] = _room[_Work2](16)
 
   fn fail(scope: Int, pointer: String, message: String): Unit = if (reason.isEmpty) {
@@ -488,7 +485,7 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
   fn anchors: Vector[Map[String, Int]] = {
     mt result = _room[Map[String, Int]](scopes.size)
     for (i : 0 until scopes.size) {
-      mt own = _noKeys[Int]()
+      mt own = Map[String, Int]()
       for ((name, pointer) : _get(scopes, i).dynamic) own = own.updated(name, nodeAt(i, pointer, Json.Null))
       _push(result, own)
     }
@@ -597,7 +594,7 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
         case Some(node) => node
         case None => {
           vl node = nodes.size
-          _push(nodes, _Rules(_noItems[_Rule](), scope, false))
+          _push(nodes, _Rules(Vector[_Rule](), scope, false))
           known = known.updated(name, node)
           _push(waiting, _Work2(scope, pointer, json, node))
           node
@@ -623,7 +620,7 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
     }
     case _ => {
       fail(scope, pointer, "expected a list of schemas, found ${_kindOf(json)}")
-      _noItems[Int]()
+      Vector[Int]()
     }
   }
 
@@ -631,7 +628,7 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
     case Object(fields) => fields
     case _ => {
       if (!json._isMissing) fail(scope, pointer, "expected an object, found ${_kindOf(json)}")
-      _noItems[(String, Json)]()
+      Vector[(String, Json)]()
     }
   }
 
@@ -661,7 +658,7 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
     case List(items) => items.zipWithIndex.map((item, i) => textAt(scope, "$pointer/$i", item))
     case _ => {
       fail(scope, pointer, "expected a list of texts, found ${_kindOf(json)}")
-      _noItems[String]()
+      Vector[String]()
     }
   }
 
@@ -674,7 +671,7 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
   }
 
   fn rulesOf(scope: Int, pointer: String, json: Json): _Rules = json match {
-    case Bool(value) => _Rules(if (value) _noItems[_Rule]() else Vector(_only(_Rule.Never)), scope, false)
+    case Bool(value) => _Rules(if (value) Vector[_Rule]() else Vector(_only(_Rule.Never)), scope, false)
     case Object(_) => {
       vl rules = MtVector(_room[_Rule](4))
       vl vocabulary = _get(scopes, scope).vocabulary
@@ -701,7 +698,7 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
     }
     case _ => {
       fail(scope, pointer, "expected a schema, which is an object, true or false, but found ${_kindOf(json)}")
-      _Rules(_noItems[_Rule](), scope, false)
+      _Rules(Vector[_Rule](), scope, false)
     }
   }
 
@@ -855,7 +852,7 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
     vl patterns = _keyOf(json, "patternProperties")
     vl rest = one("additionalProperties")
     if (rest >= 0 || !properties._isMissing || !patterns._isMissing) {
-      mt named = _noKeys[Int]()
+      mt named = Map[String, Int]()
       for ((name, value) : fieldsAt(scope, "$pointer/properties", properties)) named = named.updated(name, nodeAt(scope, "$pointer/properties/${_pointerPart(name)}", value))
       vl fitting = fieldsAt(scope, "$pointer/patternProperties", patterns).map((text, value) => {
         vl own = "$pointer/patternProperties/${_pointerPart(text)}"
@@ -865,7 +862,7 @@ class _SchemaBuilder(schemas: Map[String, Json], hasFormats: Bool) {
     }
     vl first = _keyOf(json, "prefixItems")
     vl items = one("items")
-    if (items >= 0 || !first._isMissing) rules.add(_Rule.Items(if (first._isMissing) _noItems[Int]() else nodesAt(scope, "$pointer/prefixItems", first), items))
+    if (items >= 0 || !first._isMissing) rules.add(_Rule.Items(if (first._isMissing) Vector[Int]() else nodesAt(scope, "$pointer/prefixItems", first), items))
     vl contains = one("contains")
     if (contains >= 0) {
       // These two belong to the keywords for limits.
@@ -1014,4 +1011,4 @@ fn _shortened(path: String): String = if (!path.contains("./") && !path.endsWith
   result
 }
 
-fn _json_meta_schema(index: Int): String = _native
+fn _json_meta_schema(index: Int): String = _native("local")

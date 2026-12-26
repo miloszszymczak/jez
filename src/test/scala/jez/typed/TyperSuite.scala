@@ -43,6 +43,10 @@ class TyperSuite extends munit.FunSuite:
   testBodyError("vl x = «x", "'x' is used before it is defined")
   testBodyError("vl x = 1; «vl x = 2", "'x' is defined twice in this block")
   testBodyError("{ vl x = 1 }; «x", "'x' is not defined")
+  testBodyError("vl m = Map(1 -> 2); «m.updated(2, 3); vl n = m", "'updated' gives a new Map and leaves this one as it is, but nothing uses the result")
+  testBodyError("vl s = MtSet(1); for (i : 1 to 3) «s.append(i)", "'append' gives a new MtSet and leaves this one as it is, but nothing uses the result")
+  testBodyError("vl v = Vector(1); if (v.isEmpty) «v.append(2)", "'append' gives a new Vector and leaves this one as it is, but nothing uses the result")
+  testBodyError("vl t = \"a\"; «t.replace(\"a\", \"b\"); vl u = t", "'replace' gives a new String and leaves this one as it is, but nothing uses the result")
   testBodyError("«one", "'one' is a function. Call it with parentheses")
   testBodyError("«seven()", "'seven' is called without parentheses")
   testBodyError("vl x = 1; «x()", "'x' is a value, not a function")
@@ -237,6 +241,20 @@ class TyperSuite extends munit.FunSuite:
   testDataError("«true match { case true => 1 }", "this 'match' has no case for false")
   testDataError("«5 match { case 1 => 1; case 5 => 2 }", "this 'match' doesn't cover every value. Add a 'case _'")
   private val unreachable = "this case can never be reached, because the ones above it cover everything it does"
+
+  // Collections of all lengths
+  testDataError("«Vector(1) match { case Vector() => 1 }", "this 'match' has no case for Vector(_, _*)")
+  testDataError("«Vector(1) match { case Vector() => 1; case Vector(_) => 2 }", "this 'match' has no case for Vector(_, _, _*)")
+  testDataError("«Vector(1) match { case Vector(a, _*) => a }", "this 'match' has no case for Vector()")
+  testDataError("«Vector(true) match { case Vector() => 1; case Vector(true, _*) => 2 }", "this 'match' has no case for Vector(false)")
+  testDataError("«Vector(1) match { case Vector() => 1; case Vector(x, _*) if x > 1 => 2 }", "this 'match' has no case for Vector(_, _*)")
+  testDataError("«Array(1) match { case Array() => 1; case Array(_, _, _*) => 2 }", "this 'match' has no case for Array(_)")
+  testDataError("«List(1) match { case List() => 1; case List(_, _, _*) => 2 }", "this 'match' has no case for _ :: Nil")
+  testDataError("«(Vector(1), true) match { case (Vector(), _) => 1; case (Vector(_, _*), true) => 2 }", "this 'match' has no case for (Vector(_), false)")
+  testDataError("Vector(1) match { case Vector(_, _*) => 1; case «Vector(_, _) => 2; case _ => 3 }", unreachable)
+  testDataError("Vector(1) match { case Vector() => 1; case Vector(_, _*) => 2; case «_ => 3 }", unreachable)
+  testDataError("Array(1) match { case Array(_*) => 1; case «Array(1) => 2 }", unreachable)
+
   testDataError("5 match { case _ => 1; case «1 => 2 }", unreachable)
   testDataError("5 match { case 1 | 2 => 1; case «2 => 2; case _ => 3 }", unreachable)
   testDataError("some() match { case Opt.None => 1; case Opt.Some(Color.Red | Color.Green) => 2; case «_ => 3 }", unreachable)

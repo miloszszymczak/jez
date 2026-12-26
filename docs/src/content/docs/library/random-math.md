@@ -29,6 +29,7 @@ fn main(): Unit = {
 | --- | --- |
 | `abs`, `sign`, `min`, `max`, `clamp` | Any number |
 | `gcd`, `lcm` | `Int` and `Long` |
+| `wrappingAdd`, `checkedAdd`, `saturatingAdd` and others for [results that are too big](#results-that-are-too-big) | `Int` and `Long` |
 | `sqrt`, `cbrt`, `pow`, `hypot` | `Double` and `Float` |
 | `exp`, `exp2`, `exp10`, `log`, `log2`, `log10` | `Double` and `Float` |
 | `expm1`, `log1p`: `exp(x) - 1` and `log(1 + x)`, also precise for an `x` close to 0 | `Double` and `Float` |
@@ -99,6 +100,31 @@ test.jez:5:9: 'sqrt' has no result for -4.0
 If an argument is already `NaN` (not a number), so is the result, also for `min` and `max`. Only `round` stops then, because a `Long` can't be `NaN`. `log(0)` is `-Infinity`.
 
 `abs`, `gcd` and `lcm` can give a whole number that is too big. That works as in [other calculations](/jez/language/basics/): development builds stop, and release builds go on with a wrong number.
+
+### Results that are too big
+
+`+`, `-` and `*` stop a development build if the result doesn't fit into its type, and wrap around in a release build. These functions do the same in both. Each has a version with `Add`, `Subtract` and `Multiply`:
+
+```jez
+import jez.math.*
+
+fn main(): Unit = {
+  vl largest = 2147483647
+  print(wrappingAdd(largest, 1))
+  print(checkedAdd(largest, 1))
+  print(checkedMultiply(6, 7))
+  print(saturatingAdd(largest, 1))
+}
+```
+
+```text title="Output"
+-2147483648
+None
+Some(42)
+2147483647
+```
+
+`wrapping…` keeps the lowest bits, `checked…` gives `None`, and `saturating…` the largest or smallest number of the type.
 
 ### Precision
 

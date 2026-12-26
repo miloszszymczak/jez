@@ -1,5 +1,6 @@
 // Builds a graph with 20,000 vertices, searches it, puts it in layers, and finds a cheap path.
 import jez.graph.Graph
+import measure.rounds
 
 fn round(seed: Int): Long = {
   vl size = 20000
@@ -23,4 +24,4 @@ fn round(seed: Int): Long = {
   sum + layers.toLong * 31L + cost.toLong + graph.stronglyConnected.size.toLong
 }
 
-fn main(): Unit = for (i : 0 until 40) print(round(i))
+fn main(): Unit = rounds(i => round(i))

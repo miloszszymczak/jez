@@ -63,8 +63,19 @@ object Typer:
     var all = List.empty[Typer]
     checked(files, _ => (), typers => all = typers).map(_ => all.headOption.fold(Nil)(_.shared.queries.toList.sortBy(_.span.start)))
 
-  /** Checks files that don't have to be a program. */
-  def checkFiles(files: List[ProgramFile]): Either[List[SourceError], Unit] = checked(files, _ => ()).map(_ => ())
+  /** Checks files that don't have to be a program. The result is one that does nothing, but has all their functions
+    * and methods. Those with type parameters are there for `Int`, unless they need a certain trait.
+    */
+  def checkFiles(files: List[ProgramFile]): Either[List[SourceError], Program] =
+    var all = List.empty[Typer]
+    checked(files, _ => (), typers => all = typers).map { (_, imported, _) =>
+      val start = Signature("main (check)", Place.File, Nil, Some(Nil), Type.Unit, isPrivate = false, isInfix = false, isOverride = false, isFinished = true)
+      start.body = Expr.UnitValue
+      val own = all.filter(!_.file.path.headOption.exists(_.contains(jez.Dependencies.mark)))
+      val ofTypes = own.flatMap(_.ownTypes.values).collect { case data: DataType if !data.isTrait => data }.flatMap(_.methods.values)
+      val found = (own.flatMap(_.ownFunctions.values) ++ ofTypes).filter(one => one.isFinished && one.typeParams.forall(_.requirement.isEmpty))
+      Program(start, imported, found.map(one => one -> one.typeParams.map(_ => Type.Int)))
+    }
 
   /** Checks files, and writes down what an editor wants to know. */
   private[jez] def examine(files: List[ProgramFile], notes: Notes): List[SourceError] =

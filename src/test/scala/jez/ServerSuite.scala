@@ -245,6 +245,49 @@ class ServerSuite extends WorkerChecks:
     checkClient(List(List(moved(302, "https://127.0.0.1/"))), """show(c.get("x"))""")("0 None")(s"0 GET /base/x HTTP/1.1|$base||")
   }
 
+  test("where a redirect leads") {
+    // The examples of RFC 3986, 5.4, for the address http://a/b/c/d;p?q
+    val cases = List(
+      "g" -> "/b/c/g", "./g" -> "/b/c/g", "g/" -> "/b/c/g/", "/g" -> "/g", "//127.0.0.1:PORT/g" -> "/g", "?y" -> "/b/c/d;p?y", "g?y" -> "/b/c/g?y",
+      "#s" -> "/b/c/d;p?q", "g#s" -> "/b/c/g", "g?y#s" -> "/b/c/g?y", ";x" -> "/b/c/;x", "g;x" -> "/b/c/g;x", "g;x?y#s" -> "/b/c/g;x?y", "" -> "/b/c/d;p?q",
+      "." -> "/b/c/", "./" -> "/b/c/", ".." -> "/b/", "../" -> "/b/", "../g" -> "/b/g", "../.." -> "/", "../../" -> "/", "../../g" -> "/g",
+      "../../../g" -> "/g", "../../../../g" -> "/g", "/./g" -> "/g", "/../g" -> "/g", "g." -> "/b/c/g.", ".g" -> "/b/c/.g", "g.." -> "/b/c/g..", "..g" -> "/b/c/..g",
+      "./../g" -> "/b/g", "./g/." -> "/b/c/g/", "g/./h" -> "/b/c/g/h", "g/../h" -> "/b/c/h", "g;x=1/./y" -> "/b/c/g;x=1/y", "g;x=1/../y" -> "/b/c/y",
+      "g?y/./x" -> "/b/c/g?y/./x", "g?y/../x" -> "/b/c/g?y/../x", "g#s/../x" -> "/b/c/g",
+      // Dots with '%', and what isn't in the RFC
+      "%2e%2E/g" -> "/b/g", ".%2e/%2e/g" -> "/b/g", "g%2eh" -> "/b/c/g%2eh", "http://127.0.0.1:PORT/x/../y?z/../a#b" -> "/y?z/../a", "HTTP://127.0.0.1:PORT" -> "/", "x//y" -> "/b/c/x//y"
+    )
+    val answers = cases.flatMap((location, _) => List(moved(302, location), ok("a")))
+    val requests = cases.flatMap((_, target) => List(s"0 GET /b/c/d;p?q HTTP/1.1|$base||", s"0 GET $target HTTP/1.1|$base||"))
+    checkClient(List(answers), s"for (_ : 0 until ${cases.size}) c.get(c.base.replace(\"/base/\", \"/b/c/d;p?q\"))")()(requests*)
+    // These lead nowhere.
+    val nowhere = List("mailto:a@b", "http:g", "ftp://127.0.0.1/a")
+    checkClient(List(nowhere.map(moved(302, _))), """for (_ : 0 until 3) show(c.get("x"))""")("0 None", "0 None", "0 None")(List.fill(3)(s"0 GET /base/x HTTP/1.1|$base||")*)
+  }
+
+  test("paths behind the base of a client") {
+    val cases = List("x" -> "/base/x", "/x" -> "/base/x", "" -> "/base", "?a=1" -> "/base?a=1", "x?a/../b" -> "/base/x?a/../b", "#s" -> "/base", "x#s" -> "/base/x", "../x" -> "/x", "a/./b/../c" -> "/base/a/c")
+    checkClient(List(cases.map(_ => ok("a"))), s"for (p : Vector(${cases.map(one => s"\"${one._1}\"").mkString(", ")})) c.get(p)")()(cases.map((_, target) => s"0 GET $target HTTP/1.1|$base||")*)
+    val key = """vl k = Client(c.base + "?key=1"); k.get(""); k.get("x"); k.get("?b=2#s"); k.get("x#s", Vector("b" -> "3"))"""
+    checkClient(List(List.fill(4)(ok("a"))), key)()(List("/base?key=1", "/base/x", "/base?b=2", "/base/x?b=3").map(target => s"0 GET $target HTTP/1.1|$base||")*)
+  }
+
+  test("methods and bodies after a redirect") {
+    def sent(number: Int, method: String, target: String, body: Boolean) =
+      if body then s"$number $method $target HTTP/1.1|Content-Length: 1|Content-Type: application/json|$base||1" else s"$number $method $target HTTP/1.1|$base||"
+    val all = List(301, 302, 303, 307, 308)
+    val answers = all.flatMap(status => List.fill(4)(List(moved(status, "/a"), ok("a"))).flatten)
+    val requests = all.flatMap { status =>
+      List(
+        sent(0, "POST", "/base/x", true), if status > 303 then sent(0, "POST", "/a", true) else sent(0, "GET", "/a", false),
+        sent(0, "PUT", "/base/x", true), if status == 303 then sent(0, "GET", "/a", false) else sent(0, "PUT", "/a", true),
+        sent(0, "DELETE", "/base/x", false), sent(0, if status == 303 then "GET" else "DELETE", "/a", false),
+        sent(0, "GET", "/base/x", false), sent(0, "GET", "/a", false)
+      )
+    }
+    checkClient(List(answers), """for (_ : 0 until 5) { c.post("x", 1); c.put("x", 1); c.delete("x"); c.get("x") }""")()(requests*)
+  }
+
   test("the time limit is for all of a request") {
     val lines = """vl w = Stopwatch(); show(c.get("x")); print(w.elapsed > 290.milliseconds && w.elapsed < 1200.milliseconds)"""
     checkClient(List(List("wait")), lines, ", timeout = 300.milliseconds")("504 None", "true")(s"0 GET /base/x HTTP/1.1|$base||")

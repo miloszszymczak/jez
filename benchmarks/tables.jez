@@ -1,4 +1,6 @@
 // Counts numbers and words in maps, and looks them up again.
+import measure.rounds
+
 fn increased(count: Int+): Int = count match {
   case Some(n) => n + 1
   case None    => 1
@@ -25,5 +27,5 @@ fn round(words: Vector[String]): Int = {
 
 fn main(): Unit = {
   vl words = (0 until 20000).map(i => "word ${i * 7919 % 15013}")
-  for (_ : 0 until 40) print(round(words))
+  rounds(_ => round(words))
 }

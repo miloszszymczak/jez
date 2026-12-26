@@ -169,3 +169,8 @@ class FormatterSuite extends munit.FunSuite:
     val wrong = (filesIn("src/main/resources/jez", ".jez") ++ filesIn("benchmarks", ".jez")).filter(file => !Formatter.format(Files.readString(file)).contains(Files.readString(file)))
     assertEquals(wrong, Nil)
   }
+
+  test("numbers and names stay as they are") {
+    val source = "fn main(): Unit = {\n  vl zażółć = 1_000 + 0xFF_ff + 1_0.5e1_0\n  vl `x-ł` = \"cafe\u0301 ٣\"\n  print(zażółć)\n}\n"
+    assertEquals(Formatter.format(source), Right(source))
+  }

@@ -30,11 +30,11 @@ class StreamSuite extends WorkerChecks:
            |print((Stream(1, 2) + Stream(3)).zip(Stream("a", "b", "c", "d")).toVector())
            |print(ns.take(4).scan(0, (a, b) => a + b).toVector())
            |print(ns.take(7).grouped(3).toVector())
-           |print(Stream(3, 4).tap(n => print("sees $n")).first())
-           |print(ns.take(0).first())
-           |print(Vector("a", "b").toStream.fold("", (a, b) => a + b))
+           |print(Stream(3, 4).tap(n => print("sees $n")).headOption())
+           |print(ns.take(0).headOption())
+           |print(Vector("a", "b").toStream.foldLeft("", (a, b) => a + b))
            |vl seen = MtVector[Int]()
-           |ns.take(3).each(n => seen.add(n))?
+           |ns.take(3).foreach(n => seen.add(n))?
            |print(seen)""".stripMargin
       ),
       "Ok(Vector(1, 9, 25, 49, 81))",
@@ -56,12 +56,12 @@ class StreamSuite extends WorkerChecks:
       program(
         """|vl wrong = Stream(1, 0, 2).tryMap(n => divide(n))
            |print(wrong.toVector())
-           |print(wrong.each(n => print(n)))
+           |print(wrong.foreach(n => print(n)))
            |print(wrong.map(n => n + 1).ahead(2).grouped(5).toVector())
            |print(wrong.recover(e => Stream(-1, -2)).toVector())
-           |print(wrong.tap(n => print("got $n")).retry(2).fold(0, (a, b) => a + b))
-           |print((wrong + Stream(5)).first())
-           |print(Stream(1).merge(Stream.failed[Int](Late("other"))).map(n => 1).take(5).fold(0, (a, b) => a).mapErr(e => e.message))
+           |print(wrong.tap(n => print("got $n")).retry(2).foldLeft(0, (a, b) => a + b))
+           |print((wrong + Stream(5)).headOption())
+           |print(Stream(1).merge(Stream.failed[Int](Late("other"))).map(n => 1).take(5).foldLeft(0, (a, b) => a).mapErr(e => e.message))
            |print(wrong.mapParallel(4, n => n * 2).toVector())""".stripMargin
       ),
       "Err(Late(zero))",
@@ -81,7 +81,7 @@ class StreamSuite extends WorkerChecks:
 
   private val together = program(
     """|vl ns = Stream.iterate(1, n => n + 1)
-       |print(ns.take(2000).ahead(4).fold(0, (a, b) => a + b))
+       |print(ns.take(2000).ahead(4).foldLeft(0, (a, b) => a + b))
        |vl running = Shared(MtVector(0, 0))
        |vl results = ns.take(60).mapParallel(5, n => {
        |  running.use { r => { r[0] += 1; if (r[0] > r[1]) r[1] = r[0] } }
@@ -91,13 +91,13 @@ class StreamSuite extends WorkerChecks:
        |}).toVector().getOrElse(Vector())
        |print(results == (1 to 60).toVector.map(n => n * 2))
        |print(running.use { r => r[1] })
-       |print(ns.take(300).merge(ns.take(200), ns.take(100)).fold(0, (a, b) => a + b))
+       |print(ns.take(300).merge(ns.take(200), ns.take(100)).foldLeft(0, (a, b) => a + b))
        |vl made = Stream.from[Int](out => for (i : 1 to 1000000) out.send(i), room = 10)
        |print(made.take(3).toVector())
-       |print(made.ahead(3).mapParallel(3, n => n + 1).merge(made).first().isOk)
+       |print(made.ahead(3).mapParallel(3, n => n + 1).merge(made).headOption().isOk)
        |print(Stream.from[Int](out => { out.send(1); out.fail(Late("over")) }).recover(e => Stream(2)).toVector())
        |vl channel = Channel[Int](5)
-       |vl parts = (1 to 3).toVector.map(i => Future { channel.toStream.fold(0, (a, b) => a + b).getOrElse(0) })
+       |vl parts = (1 to 3).toVector.map(i => Future { channel.toStream.foldLeft(0, (a, b) => a + b).getOrElse(0) })
        |for (i : 1 to 500) channel.send(i)
        |channel.close()
        |print(parts.map(p => p.await()).sum)""".stripMargin
@@ -113,14 +113,14 @@ class StreamSuite extends WorkerChecks:
            |print(Stream.ticks(20.milliseconds).take(4).toVector())
            |print(watch.elapsed >= 60.milliseconds)
            |print(Stream.ticks(1.minutes).timeout(50.milliseconds).toVector())
-           |print(Stream.ticks(1.minutes).ahead(1).first())
-           |print(Stream(3, 4).throttle(1.minutes).first())
+           |print(Stream.ticks(1.minutes).ahead(1).headOption())
+           |print(Stream(3, 4).throttle(1.minutes).headOption())
            |vl again = Stopwatch()
            |print(Stream(1, 2, 3).throttle(20.milliseconds).toVector())
            |print(again.elapsed >= 40.milliseconds)
            |vl slow = Stream(1, 2) + Stream.ticks(1.minutes).drop(1).map(n => 3)
-           |print(slow.grouped(5, Some(50.milliseconds)).first())
-           |print(Stream(1, 2, 3).grouped(2, Some(1.minutes)).toVector())
+           |print(slow.groupedWithin(5, 50.milliseconds).headOption())
+           |print(Stream(1, 2, 3).groupedWithin(2, 1.minutes).toVector())
            |print(watch.elapsed < 10.seconds)""".stripMargin
       ),
       "Ok(Vector(0, 1, 2, 3))",
@@ -160,7 +160,7 @@ class StreamSuite extends WorkerChecks:
 
   private val shared = program(
     """|vl topic = Topic[Int](3000)
-       |vl readers = (1 to 4).toVector.map(i => Future { topic.stream.fold(0, (a, b) => a + b) })
+       |vl readers = (1 to 4).toVector.map(i => Future { topic.stream.foldLeft(0, (a, b) => a + b) })
        |vl short = Future { topic.stream.take(2).toVector() }
        |while (topic.readers < 5) sleep(1.milliseconds)
        |vl senders = (1 to 2).toVector.map(i => Future { for (n : 1 to 1000) topic.send(n) })
@@ -180,8 +180,60 @@ class StreamSuite extends WorkerChecks:
 
   test("a topic with many readers")(check(shared, sharedBy*))
 
+  private val leaving = program(
+    """|vl topic = Topic[String](100000)
+       |fn one(read: Stream[String] => Result[Unit, Error]): Int = {
+       |  vl reader = Future { read(topic.stream) }
+       |  while (topic.readers < 1) sleep(1.milliseconds)
+       |  // Those behind the first one are never read.
+       |  for (i : 0 until 3) topic.send("text $i")
+       |  reader.await() match { case Ok(_) => (); case Err(_) => () }
+       |  // A step with a 'Future' of its own cancels that, which takes a moment.
+       |  vl watch = Stopwatch()
+       |  while (topic.readers > 0 && watch.elapsed < 5.seconds) sleep(1.milliseconds)
+       |  topic.readers
+       |}
+       |fn nothing(r: Result[Vector[String], Error]): Result[Unit, Error] = r.map(all => ())
+       |print((1 to 200).toVector.map(i => one(s => nothing(s.take(1).toVector()))).sum)
+       |print(one(s => s.headOption().map(x => ())))
+       |print(one(s => nothing(s.takeWhile(t => t == "text 0").toVector())))
+       |print(one(s => nothing(s.tryMap[String](t => Err(StreamError("no"))).toVector())))
+       |print(one(s => nothing(s.timeout(20.milliseconds).toVector())))
+       |print(one(s => nothing(s.groupedWithin(2, 1.minutes).map(g => g[0]).take(1).toVector())))
+       |print(one(s => nothing(s.ahead(1).take(1).toVector())))
+       |print(one(s => nothing(s.merge(Stream("a")).take(3).toVector())))
+       |vl waits = (1 to 20).toVector.map(i => Future { topic.stream.toVector() })
+       |while (topic.readers < 20) sleep(1.milliseconds)
+       |for (w : waits) w.cancel()
+       |vl watch = Stopwatch()
+       |while (topic.readers > 0 && watch.elapsed < 5.seconds) sleep(1.milliseconds)
+       |print(topic.readers)
+       |// Without a stream that somebody reads, nothing is kept.
+       |{ vl unused = topic.stream; print(topic.readers) }
+       |vl last = Future { topic.stream.toVector() }
+       |while (topic.readers < 1) sleep(1.milliseconds)
+       |topic.send("still there")
+       |topic.close()
+       |print(last.await())""".stripMargin
+  )
+  private val leavingBy = List.fill(10)("0") :+ "Ok(Vector(still there))"
+
+  test("who stops reading a topic is forgotten")(check(leaving, leavingBy*))
+
+  test("a topic without a Future") {
+    check(program("vl t = Topic[Int](2)\nt.send(1)\nprint(t.readers)\nt.close()\nprint(t.stream.toVector())"), "0", "Ok(Vector())")
+    val stuck = program("vl t = Topic[Int](2)\nprint(t.stream.headOption())")
+    for outcome <- runWith(stuck, BuildMode.Release, List(1), Nil) do assert(outcome.status == 1 && outcome.errors.contains("the program is stuck"), outcome)
+    // Only the time ends this wait.
+    check(program("vl t = Topic[Int](2)\nprint(t.stream.timeout(20.milliseconds).headOption())"), "Err(StreamError(nothing came for PT0.02S))")
+  }
+
+  test("groups of values that can change") {
+    check(program("print(Stream(1, 2, 3).map(n => MtVector(n)).grouped(2).toVector())"), "Ok(Vector(Vector(MtVector(1), MtVector(2)), Vector(MtVector(3))))")
+  }
+
   test("no races") {
-    for (source, output) <- List(together -> atOnce, shared -> sharedBy); outcome <- runWith(source, BuildMode.Release, List(4), List("-fsanitize=thread")) do
+    for (source, output) <- List(together -> atOnce, shared -> sharedBy, leaving -> leavingBy); outcome <- runWith(source, BuildMode.Release, List(4), List("-fsanitize=thread")) do
       assertEquals(outcome, Outcome(0, output.map(_ + "\n").mkString, ""))
   }
 
@@ -191,6 +243,7 @@ class StreamSuite extends WorkerChecks:
     val change = "because the content of MtVector[Int] can change"
     assertEquals(problem("vl seen = MtVector[Int]()\nprint(Stream(1).map(n => { seen.add(n); n }).toVector())"), s"test.jez:7:9: a step of a Stream can't use 'seen', $change")
     assertEquals(problem("print(Stream(1).map(n => MtVector(n)).ahead(3).map(v => v.size).toVector())"), s"test.jez:6:9: a Stream with 'ahead' can't take MtVector[Int], $change")
+    assertEquals(problem("print(Stream(1).map(n => MtVector(n)).groupedWithin(3, 1.seconds).map(v => v.size).toVector())"), s"test.jez:6:9: a Stream with 'groupedWithin' can't take MtVector[Int], $change")
     assertEquals(problem("Topic[MtVector[Int]]().send(MtVector(1))"), s"test.jez:6:3: a Topic can't take MtVector[Int], $change")
     assertEquals(problem("for (x : Stream(1)) print(x)"), "test.jez:6:12: 'for' can't go through Stream[Int]")
   }

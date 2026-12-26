@@ -94,8 +94,8 @@ fn _writeJsonl[T](path: String, rows: ChunkedDataset[T], write: (_Columns[T], In
     _json_done()
   })
 
-fn _json_split(bytes: Array[Byte], from: Int, isLast: Bool, size: Int, ends: Array[Int]): Int = _native
-fn _json_are_texts(bytes: Array[Byte], from: Int, to: Int): Bool = _native
-fn _json_open_line(reader: Array[Byte], bytes: Array[Byte], from: Int, to: Int, depth: Int, strict: Bool): Int = _native
-fn _json_is_blank(reader: Array[Byte]): Bool = _native
-fn _json_keep_bytes(bytes: Array[Byte]): Unit = _native
+fn _json_split(bytes: Array[Byte], from: Int, isLast: Bool, size: Int, ends: Array[Int]): Int = _native("local")
+fn _json_are_texts(bytes: Array[Byte], from: Int, to: Int): Bool = _native("local")
+fn _json_open_line(reader: Array[Byte], bytes: Array[Byte], from: Int, to: Int, depth: Int, strict: Bool): Int = _native("local")
+fn _json_is_blank(reader: Array[Byte]): Bool = _native("local")
+fn _json_keep_bytes(bytes: Array[Byte]): Unit = _native("local")

@@ -121,7 +121,7 @@ Ok(Vector(Added(1, ), Removed(2)))
 
 ## Reading
 
-`Json.read[User](text)` gives a `Result` with the value or a `JsonError`.
+`Json.read[User](text)` gives a `Result` with the value or a `JsonError`. `Json.load[User](path)` does the same with a file.
 
 - A missing field gets its default value, or `None` if it is optional. Any other missing field is an error.
 - `null` is `None`. In a field with the type `String++`, `null` is `Some(None)` and a missing field is `None`.
@@ -230,7 +230,7 @@ Err([0][0]: nested more than 2 deep (line 1, column 3))
 | `Bool(value)` | A `Bool` |
 | `Whole(value)` | A whole number that fits in a `Long` |
 | `Decimal(value)` | A `Double` |
-| `Number(digits)` | A number that neither of them can hold exactly, as a `String` |
+| `Number(digits)` | A number that neither of them can hold exactly. `"$digits"` is its text, and `Json.number(text)` makes one or gives an error. |
 | `Text(value)` | A `String` |
 | `List(items)` | A `Vector[Json]` |
 | `Object(fields)` | A `Vector[(String, Json)]`, in the order of the text |
@@ -257,6 +257,8 @@ Something else: true
 ```
 
 `print` writes a `Json` as JSON. `5.0` and `5e0` are decimals, and so is `-0`.
+
+`==` compares two values as they are written in this enum: `Whole(1)` and `Decimal(1.0)` differ, and so do objects with their keys in another order. [Patches](#comparing-and-patching), `diff` and schemas compare what the values mean, so there both pairs are the same.
 
 ### Reaching in
 

@@ -29,6 +29,21 @@ class CounterSuite extends ProgramChecks:
   )
 
   testBody(
+    "differences at the limits",
+    """vl least = Counter[Int]().add(1, -2147483648)
+      |print("${least - least} ${least - Counter[Int]()} ${Counter[Int]().add(1, -1) - least} ${Counter[Int]().add(1, -1).add(2, 5) - least.add(3)}")
+      |print(least - Counter[Int]().add(1, -2147483647))""".stripMargin
+  )("Counter() Counter(1 -> -2147483648) Counter(1 -> 2147483647) Counter(1 -> 2147483647, 2 -> 5, 3 -> -1)", "Counter(1 -> -1)")
+
+  test("a difference that is too big stops a development build, and wraps around in a release build") {
+    for (text, wrapped) <- List("Counter[Int]() - least" -> "Counter(1 -> -2147483648)", "least - Counter[Int]().add(1)" -> "Counter(1 -> 2147483647)") do
+      val source = program(s"vl least = Counter[Int]().add(1, -2147483648)\nprint($text)")
+      val checked = run(source, BuildMode.Development)
+      assertEquals((checked.status, checked.output), (1, ""), text)
+      assertEquals(run(source, BuildMode.Release).output, s"$wrapped\n", text)
+  }
+
+  testBody(
     "add and remove",
     """vl stock = Counter[String]().add("apple")
       |print(stock.add("apple", -2))

@@ -236,7 +236,7 @@ Err(column "nothing" does not exist, at: nothing)
 
 ## Transactions
 
-`db.transaction` gives its function a database whose queries count together. They count if the function ends with `Ok`. After an `Err`, or if the `Future` around it is cancelled, nothing of it has happened.
+`db.transaction` gives its function a database whose queries count together. They count if the function ends with `Ok`. After an `Err` of the function, or if the `Future` around it is cancelled while it runs, nothing of it has happened.
 
 ```jez
 import jez.sql.*
@@ -266,7 +266,17 @@ Err(wallet 1 has too little)
 Vector((1, 2.50), (2, 7.50))
 ```
 
-A transaction inside of another one is a savepoint, so it can be undone without the rest. `isolation = Isolation.Serializable` and `readOnly = true` are options. If two transactions are in each other's way, the problem is `SqlProblem.Conflict`, and the same one can work if it starts again.
+`isolation = Isolation.Serializable` and `readOnly = true` are options. An error tells what has happened with the transaction:
+
+| `SqlProblem` | |
+| --- | --- |
+| `Conflict` | Nothing of it has happened, because another one was in its way. The same one can work if it starts again |
+| `Unknown` | The connection broke, or the time was over, while the server ended the transaction. All of it has happened, or nothing |
+| Any other | Nothing of it has happened |
+
+jez never starts a transaction again by itself. A program can do that after `Conflict`. After `Unknown`, it first has to find out what happened, for example with an id of its own that the transaction writes into a unique column. The same goes for a `Future` that was cancelled just when the transaction ended.
+
+A transaction inside of another one is a savepoint, so it can be undone without the rest. Until it is over, only its own database can be used, and not the one around it. So two `Future`s can't have one each in the same transaction. It has the isolation of the outer one and can't ask for a higher one, but it can be `readOnly` by itself.
 
 ## Large results
 
@@ -278,7 +288,7 @@ import jez.sql.postgres.Postgres
 
 fn main(): Result[Unit, Error] = {
   vl db = Postgres.open("postgres://me:secret@localhost/shop")?
-  print(db.stream[Int]("select generate_series(1, 100000)").filter(n => n % 7 == 0).fold(0, (count, n) => count + 1))
+  print(db.stream[Int]("select generate_series(1, 100000)").filter(n => n % 7 == 0).foldLeft(0, (count, n) => count + 1))
   Ok(())
 }
 ```
@@ -328,7 +338,7 @@ fn main(): Result[Unit, Error] = {
   vl orders = db.listen("orders")?
   db.notify("orders", "17")?
   db.notify("orders", "18")?
-  orders.take(2).each(notice => print("order ${notice.text}"))
+  orders.take(2).foreach(notice => print("order ${notice.text}"))
 }
 ```
 
@@ -352,6 +362,10 @@ A program can do the same when it starts, with `db.migrate("migrations")?`. That
 
 - Each file counts as a whole, or not at all. If it starts with `-- no transaction`, it runs outside of a transaction, and has only one command. Some need that, such as `create index concurrently`.
 - The table `jez_migrations` remembers what has run. A file that has changed since then is an error, and so is a new one with a lower number.
+
+For a file marked `-- no transaction`, the runner holds a session lock on one connection until it records success. Run these migrations outside `db.transaction`. If a command fails or the runner stops after recording its intent, the checksum starts with `pending:`. Further migrations stop before applying new changes.
+
+Check the database before retrying. If the command completed, verify the file and remove the `pending:` prefix from that row's checksum. If it did not complete, undo any partial changes and remove the pending row before running the migration again. Keep other migration runners stopped during recovery.
 
 ## Checking queries
 
@@ -377,4 +391,4 @@ postgres://user:password@host:5432/database?sslmode=require&application_name=sho
 - Connections use TLS, and the server has to prove who it is. `trust = Some(Trust.read("ca.pem")?)` adds a certificate to those that the system trusts. Only on this computer, it goes without TLS unless the address has `sslmode=require`. `sslmode=disable` always goes without.
 - `timeout` is for each query, 30 seconds unless you say otherwise. `db.within(5.minutes)` is the same database with another limit.
 - The server is told to stop a query that took too long, or whose `Future` was cancelled.
-- If a connection breaks, the queries on it end with `SqlProblem.Connection`, and the next one opens another. jez doesn't send a query again by itself, because the first one could have worked.
+- If a connection breaks, the queries on it end with `SqlProblem.Connection`, and the next one opens another. jez doesn't send a query again by itself, because the first one could have worked. That also holds for `SqlProblem.TimedOut`.

@@ -113,6 +113,38 @@ class JsonSuite extends ProgramChecks:
   )
 
   testProgram(
+    "numbers that a program makes are always right",
+    """import jez.json.*
+      |fn main(): Unit = {
+      |  for (text : Array("01", "abc", "", "-", "1.", ".5", "1e", "1e+", "+1", " 1", "1 ", "0x1", "NaN", "1,2", "--1")) if (Json.number(text).isOk) print("wrong: $text")
+      |  print(Json.number("01").mapErr(e => e.message))
+      |  for (text : Array("0", "-0", "10", "1.5e+3", "123456789012345678901234567890", "-0.1234567890123456789012", "1E400")) print(Json.number(text).map(j => j.toJson))
+      |  Json.number("123456789012345678901234567890") match {
+      |    case Ok(Json.Number(digits)) => print("$digits ${Json.List(Vector(Json.Number(digits))).toJsonBytes.toText}")
+      |    case other                   => print(other)
+      |  }
+      |}""".stripMargin
+  )(
+    "Err('01' is not a number of JSON)",
+    "Ok(0)", "Ok(-0.0)", "Ok(10)", "Ok(1500.0)", "Ok(123456789012345678901234567890)", "Ok(-0.1234567890123456789012)", "Ok(1E400)",
+    "123456789012345678901234567890 Ok([123456789012345678901234567890])"
+  )
+
+  testMistakes(
+    "digits only come from a number",
+    "import jez.json.*\nfn main(): Unit = print(Json.Number(\"01\"))"
+  )("test.jez:2:37: expected JsonDigits, found String")
+
+  testProgram(
+    "equality of values, and of what they mean",
+    """import jez.json.*
+      |fn main(): Unit = {
+      |  vl (one, same) = (Json.parse("{\"a\":1,\"b\":2}").getOrElse(Json.Null), Json.parse("{\"b\":2.0,\"a\":1}").getOrElse(Json.Null))
+      |  print("${one == same} ${one.diff(same)} ${Json.Whole(1) == Json.Decimal(1.0)}")
+      |}""".stripMargin
+  )("false [] false")
+
+  testProgram(
     "errors name the first failure and duplicate keys keep their first position",
     """import jez.json.*
       |fn show(result: Result[Json, JsonError]): Unit = result match {

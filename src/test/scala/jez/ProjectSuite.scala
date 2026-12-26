@@ -112,3 +112,11 @@ class ProjectSuite extends munit.FunSuite:
     write(folder, "src/money/unused.jez" -> "fn wrong(): Int = \"a\"\n")
     assertEquals(check(folder), Left("src/money/unused.jez:1:19: expected Int, found String\nfn wrong(): Int = \"a\"\n                  ^"))
   }
+
+  folder.test("check looks at the code of functions, also without a program") { folder =>
+    val generic = "fn pair[T](x: T): Vector[T] = Vector(x, x)\nclass Box[T](vl x: T) { fn twice: Vector[T] = pair(x) }\nfn largest[T: Ordered[T]](a: T, b: T): T = if (a < b) b else a\n"
+    write(folder, "project.jp" -> "name = boxes", "src/boxes.jez" -> generic)
+    assertEquals(check(folder), Right(()))
+    write(folder, "src/risky.jez" -> "fn risky[T](x: T): Int = {\n  vl seen = MtVector(x)\n  Future { seen.size }.await()\n}\n")
+    assertEquals(check(folder).left.map(_.linesIterator.next()), Left("src/risky.jez:3:3: a Future can't use 'seen', because the content of MtVector[Int] can change"))
+  }

@@ -78,7 +78,7 @@ class CollectionSuite extends ProgramChecks:
       |  ages["Ann"] = 31
       |  seen.remove(1)
       |  list.add(3)
-      |  queue.pop()
+      |  queue.removeHead()
       |}
       |fn main(): Unit = {
       |  vl xs = MtVector(1, 2, 3)
@@ -103,13 +103,13 @@ class CollectionSuite extends ProgramChecks:
     "use a priority queue",
     """vl people = MtPriorityQueue[Person](_.age)
       |for (person : List(Person("Ann", 30), Person("Bob", 20), Person("Cid", 40), Person("Dan", 10))) people.add(person)
-      |print("${people.size} ${people.head.name} ${people.removeHead().name} ${people.dequeue().name} ${people.pop().name}")
+      |print("${people.size} ${people.head.name} ${people.removeHead().name} ${people.removeHead().name} ${people.removeHead().name}")
       |print(people)
       |print("${people.removeHeadOption()} ${people.removeHeadOption()} ${people.headOption} ${people.isEmpty}")
       |vl largest = MtPriorityQueue[Int](reverse = true)
       |(1 to 5).foreach(n => largest.add(n))
       |print("${largest.head} ${largest.sum} ${largest.map(_ * 2).sorted} ${largest.contains(3)} ${largest.toVector.sorted}")
-      |for (n : largest) if (n < 5) largest.pop()
+      |for (n : largest) if (n < 5) largest.removeHead()
       |print(largest)
       |vl versions: MtPriorityQueue[Version] = MtPriorityQueue()
       |versions.add(Version(2, 1))
@@ -121,7 +121,7 @@ class CollectionSuite extends ProgramChecks:
       |for (i : 10 until 100) equal.add("$i")
       |equal.add("a")
       |equal.add("abc")
-      |print("${equal.pop()} ${equal.pop().size} ${equal.size}")""".stripMargin
+      |print("${equal.removeHead()} ${equal.removeHead().size} ${equal.size}")""".stripMargin
   )(
     "4 Dan Dan Bob Ann",
     "MtPriorityQueue(Person(Cid, 40))",
@@ -155,14 +155,14 @@ class CollectionSuite extends ProgramChecks:
       |    else if (sorted.nonEmpty) {
       |      if (choice % 3 == 0 && (queue.head.level != sorted.head || plain.head != sorted.head)) result += 1
       |      vl item = queue.removeHead()
-      |      if (item.level != sorted.head || !item.name.startsWith("item ") || plain.pop() != sorted.head) result += 1
+      |      if (item.level != sorted.head || !item.name.startsWith("item ") || plain.removeHead() != sorted.head) result += 1
       |      sorted = sorted.drop(1)
       |    }
       |    if (queue.size != sorted.size) result += 1
       |  }
       |  if (plain.toVector.sorted(reverse = reverse) != sorted) result += 1
       |  while (sorted.nonEmpty) {
-      |    if (queue.dequeue().level != sorted.head || plain.removeHeadOption() != Some(sorted.head)) result += 1
+      |    if (queue.removeHead().level != sorted.head || plain.removeHeadOption() != Some(sorted.head)) result += 1
       |    sorted = sorted.drop(1)
       |  }
       |  if (queue.nonEmpty || plain.headOption != None) result += 1
@@ -183,8 +183,6 @@ class CollectionSuite extends ProgramChecks:
 
   testStop("MtPriorityQueue[Int]().head")("1: 'head' needs at least one element")
   testStop("MtPriorityQueue[Int]().removeHead()")("1: 'removeHead' needs at least one element")
-  testStop("MtPriorityQueue[Int]().dequeue()")("1: 'dequeue' needs at least one element")
-  testStop("MtPriorityQueue[Int]().pop()")("1: 'pop' needs at least one element")
 
   testBody(
     "sort",

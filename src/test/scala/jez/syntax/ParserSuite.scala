@@ -508,3 +508,14 @@ class ParserSuite extends munit.FunSuite:
   testError("enum E { case A«[»T](x: T) }", "a 'case' can't have type parameters of its own. Give them to the enum, or use a trait and a record for each case")
   testUndecided("record A(«private» a: Int)", "'private' on a record field")
   testUndecided("record A(a: Int) {\n «record» B(b: Int)\n}", "'record' in a record")
+
+  test("numbers and names") {
+    def problem(source: String) = Parser.parse(s"vl x = $source").left.toOption.map(_.message)
+    for right <- List("1_000_000", "0xFF_FF", "1_0.2_5e1_0", "0", "zażółć", "名前", "x٣", "`a-b`") do assertEquals(problem(right), None, right)
+    for wrong <- List("1__000", "0xF__F", "1.0__1") do assertEquals(problem(wrong), Some("a number can only have one '_' between two digits"), wrong)
+    for wrong <- List("1_", "0x1_") do assertEquals(problem(wrong), Some("a number can't end with '_'"), wrong)
+    // Digits of other scripts could look like others, so they only stand in names.
+    for wrong <- List("٣", "１２", "1٣") do assert(problem(wrong).exists(_.startsWith("unexpected character")), problem(wrong))
+    assertEquals(problem("cafe\u0301"), Some("a name can't have a mark that belongs to the letter before it (U+0301). Write both as one character, such as 'é'"))
+    assertEquals(problem("\"cafe\u0301\""), None)
+  }

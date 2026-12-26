@@ -90,7 +90,26 @@ Ok(56)
 Err('old' is not a number)
 ```
 
-Results have the methods `map`, `flatMap`, `mapErr`, `getOrElse`, `isOk`, `isErr` and `toOption`.
+Results have the methods `map`, `flatMap`, `mapErr`, `foreach`, `exists`, `forall`, `contains`, `getOrElse`, `orElse`, `isOk`, `isErr` and `toOption`. `getOrElse` and `orElse` evaluate their argument only after an error.
+
+### Results that nobody looks at
+
+A line such as `File("log.txt").write("done")` can fail, and then nothing happens: the program goes on, and the error is lost. That is allowed. Put `?` after it to pass the error on. If you leave it out on purpose, `vl _ =` shows that to others:
+
+```jez
+import jez.io.File
+
+fn main(): Unit = {
+  vl _ = File("no/such/folder/log.txt").write("done")
+  print("goes on")
+}
+```
+
+```text title="Output"
+goes on
+```
+
+Two things are errors, because a line with them can't do anything: a `Future` that nobody waits for, and a method that gives a changed copy, such as `names.sorted` for a `Vector`.
 
 ## Loops over optionals and results
 

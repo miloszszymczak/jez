@@ -87,6 +87,52 @@ fn gcd[T: _Integer](a: T, b: T): T = {
 fn lcm[T: _Integer](a: T, b: T): T =
   _fitted[T](_math_lcm(_convert[Long](a), _convert[Long](b)), _math_lcm_fits(_convert[Long](a), _convert[Long](b)))
 
+// What happens when a result is too big. '+', '-' and '*' stop a development build, and
+// drop the highest bits in a release build. These do the same in both.
+
+// Drops the highest bits, as hashes and counters that start again need it.
+fn wrappingAdd[T: _Integer](a: T, b: T): T = _convert[T](_convert[Long](a) + _convert[Long](b))
+fn wrappingSubtract[T: _Integer](a: T, b: T): T = _convert[T](_convert[Long](a) - _convert[Long](b))
+fn wrappingMultiply[T: _Integer](a: T, b: T): T = _convert[T](_convert[Long](a) * _convert[Long](b))
+
+// 'None' if the result doesn't fit.
+fn checkedAdd[T: _Integer](a: T, b: T): T+ = {
+  vl (x, y) = (_convert[Long](a), _convert[Long](b))
+  _ifFits[T](x + y, !_addsTooMuch(x, y))
+}
+fn checkedSubtract[T: _Integer](a: T, b: T): T+ = {
+  vl (x, y) = (_convert[Long](a), _convert[Long](b))
+  _ifFits[T](x - y, !_subtractsTooMuch(x, y))
+}
+fn checkedMultiply[T: _Integer](a: T, b: T): T+ = {
+  vl (x, y) = (_convert[Long](a), _convert[Long](b))
+  _ifFits[T](x * y, !_multipliesTooMuch(x, y))
+}
+
+// The highest or the lowest number of the type if the result doesn't fit.
+fn saturatingAdd[T: _Integer](a: T, b: T): T = checkedAdd(a, b).getOrElse(_end[T](_convert[Long](a) > 0L))
+fn saturatingSubtract[T: _Integer](a: T, b: T): T = checkedSubtract(a, b).getOrElse(_end[T](_convert[Long](a) >= 0L))
+fn saturatingMultiply[T: _Integer](a: T, b: T): T = checkedMultiply(a, b).getOrElse(_end[T]((_convert[Long](a) > 0L) == (_convert[Long](b) > 0L)))
+
+private fn _addsTooMuch(a: Long, b: Long): Bool = ((a ^ (a + b)) & (b ^ (a + b))) < 0L
+private fn _subtractsTooMuch(a: Long, b: Long): Bool = ((a ^ b) & (a ^ (a - b))) < 0L
+private fn _multipliesTooMuch(a: Long, b: Long): Bool = {
+  vl lowest = 1L << 63
+  if (a == 0L || b == 0L) false
+  else if (a == -1L) b == lowest
+  else if (b == -1L) a == lowest
+  else (a * b) / b != a
+}
+private fn _ifFits[T](result: Long, fits: Bool): T+ = {
+  vl small = _convert[T](result)
+  if (fits && _convert[Long](small) == result) Some(small) else None
+}
+private fn _end[T](isHighest: Bool): T = {
+  vl highest = -1L >>> 1
+  vl isLong = _convert[Long](_convert[T](highest)) == highest
+  if (isLong) _convert[T](if (isHighest) highest else 1L << 63) else _convert[T](if (isHighest) 2147483647L else -2147483648L)
+}
+
 // Roots, powers and logarithms
 
 fn sqrt[T: _Decimal](x: T): T = _answer("sqrt", x, _llvm_sqrt(x))
@@ -177,15 +223,15 @@ private fn _fitted[T](number: Long, fits: Bool): T = {
   result
 }
 
-private fn _math_gcd(a: Long, b: Long): Long = _native
-private fn _math_lcm(a: Long, b: Long): Long = _native
-private fn _math_lcm_fits(a: Long, b: Long): Bool = _native
-private fn _llvm_fabs[T](x: T): T = _native
-private fn _llvm_sqrt[T](x: T): T = _native
-private fn _llvm_floor[T](x: T): T = _native
-private fn _llvm_ceil[T](x: T): T = _native
-private fn _llvm_trunc[T](x: T): T = _native
-private fn _llvm_round[T](x: T): T = _native
+private fn _math_gcd(a: Long, b: Long): Long = _native("local")
+private fn _math_lcm(a: Long, b: Long): Long = _native("local")
+private fn _math_lcm_fits(a: Long, b: Long): Bool = _native("local")
+private fn _llvm_fabs[T](x: T): T = _native("local", "ends")
+private fn _llvm_sqrt[T](x: T): T = _native("local", "ends")
+private fn _llvm_floor[T](x: T): T = _native("local", "ends")
+private fn _llvm_ceil[T](x: T): T = _native("local", "ends")
+private fn _llvm_trunc[T](x: T): T = _native("local", "ends")
+private fn _llvm_round[T](x: T): T = _native("local", "ends")
 private fn _c_tan[T](x: T): T = _native
-private fn _llvm_minimum[T](a: T, b: T): T = _native
-private fn _llvm_maximum[T](a: T, b: T): T = _native
+private fn _llvm_minimum[T](a: T, b: T): T = _native("local", "ends")
+private fn _llvm_maximum[T](a: T, b: T): T = _native("local", "ends")

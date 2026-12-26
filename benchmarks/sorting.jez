@@ -1,4 +1,6 @@
 // Sorts numbers, and people by one or two of their fields.
+import measure.rounds
+
 record Person(name: String, age: Int)
 
 fn round(numbers: Vector[Int], people: Vector[Person]): Int = {
@@ -12,5 +14,5 @@ fn round(numbers: Vector[Int], people: Vector[Person]): Int = {
 fn main(): Unit = {
   vl numbers = (0 until 100000).map(i => i * 7919 % 1000003)
   vl people = (0 until 20000).map(i => Person("Person ${i * 7919 % 100003}", i * 31 % 97))
-  for (_ : 0 until 40) print(round(numbers, people))
+  rounds(_ => round(numbers, people))
 }

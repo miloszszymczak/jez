@@ -44,10 +44,8 @@ record Counter[T](_table: _Table[T, Int] = _newTable[T, Int](0)) extends _Collec
 
   fn -(other: Counter[T]): Counter[T] = {
     vl table = _ownedTable(_table)
-    for ((value, count) : other) {
-      if (count == -count) _tooBig[Int]()  // the smallest 'Int' has no opposite
-      _addTo(table, value, -count)
-    }
+    // The smallest 'Int' has no opposite, so this takes the difference and doesn't add '-count'.
+    for ((value, count) : other) _setCount(table, value, _countIn(table, value).toLong - count.toLong)
     Counter(table)
   }
 
@@ -64,17 +62,11 @@ record Counter[T](_table: _Table[T, Int] = _newTable[T, Int](0)) extends _Collec
     Counter(table)
   }
 
-  fn filter(f: ((T, Int)) => Bool): Counter[T] = {
-    vl table = _newTable[T, Int](0)
-    for (pair : this) if (f(pair)) table._put(pair[0], pair[1])
-    Counter(table)
-  }
+  fn filter(f: ((T, Int)) => Bool): Counter[T] = Counter(_tableOf(_thoseThat(_fresh, f)))
 
   fn partition(f: ((T, Int)) => Bool): (Counter[T], Counter[T]) = {
-    vl fitting = _newTable[T, Int](0)
-    vl others = _newTable[T, Int](0)
-    for (pair : this) if (f(pair)) fitting._put(pair[0], pair[1]) else others._put(pair[0], pair[1])
-    (Counter(fitting), Counter(others))
+    vl (fitting, others) = _splitBy(_fresh, f)
+    (Counter(_tableOf(fitting)), Counter(_tableOf(others)))
   }
 
   object {
@@ -90,6 +82,13 @@ private fn _countIn[T](table: _Table[T, Int], value: T): Int = {
   vl index = table._find(value)
   if (index < 0) 0 else _get(table._values, index)
 }
+
+private fn _setCount[T](table: _Table[T, Int], value: T, count: Long): Unit =
+  if (count == 0L) table._remove(value)
+  else {
+    if (count < -2147483648L || count > 2147483647L) _tooBig[Int]()
+    table._put(value, count.toInt)
+  }
 
 private fn _addTo[T](table: _Table[T, Int], value: T, times: Int): Unit = {
   vl index = table._find(value)

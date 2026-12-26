@@ -126,13 +126,7 @@ static inline void yaml_put_char(YamlBuffer *buffer, char c) { yaml_put(buffer, 
 
 static void yaml_put_code(YamlBuffer *buffer, uint32_t c) {
   char bytes[4];
-  size_t length = c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
-  if (length == 1) bytes[0] = (char)c;
-  else {
-    for (size_t i = length - 1; i > 0; i--, c >>= 6) bytes[i] = (char)(0x80 | (c & 0x3F));
-    bytes[0] = (char)(c | (length == 2 ? 0xC0 : length == 3 ? 0xE0 : 0xF0));
-  }
-  yaml_put(buffer, bytes, length);
+  yaml_put(buffer, bytes, encode((int32_t)c, bytes));
 }
 
 // Characters
@@ -454,6 +448,15 @@ static uint32_t yaml_escaped_code(YamlParser *p, int digits) {
   return code;
 }
 
+// Four digits, and those of a second escape if both are halves of one character. A half alone stays one, which is a mistake.
+static uint32_t yaml_escaped_pair(YamlParser *p) {
+  uint32_t code = yaml_escaped_code(p, 4);
+  if (code < 0xD800 || code >= 0xDC00 || yaml_byte(p, p->at) != '\\' || yaml_byte(p, p->at + 1) != 'u') return code;
+  p->at += 2;
+  uint32_t second = yaml_escaped_code(p, 4);
+  return second >= 0xDC00 && second < 0xE000 ? 0x10000 + ((code - 0xD800) << 10) + second - 0xDC00 : 0xD800;
+}
+
 static YamlNode *yaml_quoted(YamlParser *p, int32_t n) {
   int32_t start = p->at;
   char quote = p->text[p->at++];
@@ -508,14 +511,9 @@ static YamlNode *yaml_quoted(YamlParser *p, int32_t n) {
           case 'L': code = 0x2028; break;
           case 'P': code = 0x2029; break;
           case 'x': code = yaml_escaped_code(p, 2); break;
-          case 'u': code = yaml_escaped_code(p, 4); break;
+          case 'u': code = yaml_escaped_pair(p); break;
           case 'U': code = yaml_escaped_code(p, 8); break;
           default: yaml_fail(p, place, "this escape has no meaning in YAML. For a backslash, write '\\\\' or use single quotes");
-        }
-        if (c == 'u' && code >= 0xD800 && code < 0xDC00 && yaml_byte(p, p->at) == '\\' && yaml_byte(p, p->at + 1) == 'u') {
-          p->at += 2;
-          uint32_t second = yaml_escaped_code(p, 4);
-          code = second >= 0xDC00 && second < 0xE000 ? 0x10000 + ((code - 0xD800) << 10) + second - 0xDC00 : 0xD800;
         }
         if (code > 0x10FFFF || (code >= 0xD800 && code < 0xE000)) yaml_fail(p, place, "there is no such character");
         yaml_put_code(buffer, code);

@@ -148,6 +148,7 @@ class JsonRecordSuite extends ProgramChecks:
       |  print("${bytes == user.toJson.toBytes} ${bytes.size}")
       |  print(user.toJsonBytes(nulls = true).toText)
       |  print(Json.readBytes[User](bytes) == Ok(user))
+      |  print(Json.load[User]("no such file").mapErr(_.message))
       |  print(Json.parseBytes(bytes).map(_.name))
       |  print(Json.readBytes[User](bytes.drop(1)).mapErr(_.message))
       |  print(Json.readBytes[User](bytes.take(12)).mapErr(_.message))
@@ -164,6 +165,7 @@ class JsonRecordSuite extends ProgramChecks:
     "true 40",
     "Ok({\"name\":\"Zoë \\\"x\\\"\",\"age\":null,\"scores\":[1.5,2.0]})",
     "true",
+    "Err(can't read 'no such file': No such file or directory)",
     "Ok(\"Zoë \\\"x\\\"\")",
     "Err(expected an object, found a text (line 1, column 1))",
     "Err(these bytes are not text in UTF-8 (line 1, column 1))",

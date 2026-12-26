@@ -1,4 +1,6 @@
 // Multiplies matrices, which are arrays of arrays.
+import measure.rounds
+
 fn matrix(n: Int, seed: Int): Array[Array[Double]] =
   Array.tabulate(n) { i => Array.tabulate(n) { j => ((i * seed + j) % 10).toDouble } }
 
@@ -20,4 +22,4 @@ fn round(): Double = {
   trace(multiply(a, matrix(250, 7)))
 }
 
-fn main(): Unit = for (_ : 0 until 40) print(round())
+fn main(): Unit = rounds(_ => round())

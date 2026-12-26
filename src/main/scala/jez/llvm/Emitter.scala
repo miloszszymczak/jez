@@ -14,10 +14,12 @@ object Emitter:
   /** With `checkMemory`, all memory goes through functions in `runtime.c` that find mistakes.
     * A `sanitizer` of clang, such as `thread` or `address`, looks at all functions.
     */
-  def emit(counted: Program, checkMemory: Boolean = false, threads: Threads = Threads.One, sanitizer: Option[String] = None): String =
+  def emit(counted: Program, checkMemory: Boolean = false, threads: Threads = Threads.One, sanitizer: Option[String] = None, reuses: Boolean = true, verifies: Boolean = false): String =
     val texts = Texts(threads)
     val layouts = Layouts(counted, threads)
-    val program = Reuse.insert(counted, layouts.roomFor)
+    val program = if reuses then Reuse.insert(counted, layouts.roomFor) else counted
+    val problems = if verifies then Leftovers.rooms(program) else Nil
+    if problems.nonEmpty then throw IllegalStateException(problems.map(problem => s"after Reuse: $problem").mkString("\n"))
     def emitter = FunctionEmitter(program, layouts, texts, checkMemory, threads)
     val functions = program.functions.map(f => emitter.emit(f))
     val counting = List(ownAccess(threads), references(threads), freeLists(threads), emitter.freeing) ++ Option.when(!threads.isOne)(emitter.sharing)

@@ -1,0 +1,16 @@
+import jez.time.*
+
+// Runs the same work 40 times. First come the results, and then how long each round took,
+// so that printing doesn't count. 'run.py' reads both.
+fn rounds[T](round: Int => T): Unit = {
+  vl results = MtVector[T]()
+  vl times = MtVector[Long]()
+  for (i : 0 until 40) {
+    vl watch = Stopwatch()
+    vl result = round(i)
+    times.add(watch.elapsed.toNanoseconds)
+    results.add(result)
+  }
+  for (result : results) print(result)
+  print("times ${times.toVector.map(t => t.toString).join(" ")}")
+}

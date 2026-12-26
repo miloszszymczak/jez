@@ -36,6 +36,35 @@ jobs:
           sed 's/\x1b\[[0-9;]*m//g' test.log | grep -A 25 '==> X' | head -c 3000 | awk '{ gsub(/%/, "%25"); printf "%s%%0A", $0 }' | sed 's/^/::error title=Failed tests::/'
           echo
 
+  # Macs with ARM processors have their own way to switch between threads and to wait for the network.
+  # These computers cost more, so this only runs when somebody starts the workflow by hand.
+  mac:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-15 # arm64
+    strategy:
+      fail-fast: false
+      matrix:
+        # With `all`, the compiler leaves out the steps that make programs faster.
+        include:
+          - { threads: one, without: "" }
+          - { threads: several, without: "" }
+          - { threads: one, without: all }
+    env:
+      JEZ_THREADS: ${{ matrix.threads }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
+      - run: |
+          if [ -n "$LEFT_OUT" ]; then export JEZ_WITHOUT="$LEFT_OUT"; fi
+          sbt test
+        env:
+          LEFT_OUT: ${{ matrix.without }}
+
   docs:
     runs-on: ubuntu-latest
     defaults:

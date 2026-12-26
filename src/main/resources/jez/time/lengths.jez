@@ -73,14 +73,16 @@ record Duration(_seconds: Long, _nanos: Int) extends Ordered[Duration],
   fn toHours: Long = _wholeSeconds / 3600L
   fn toMinutes: Long = _wholeSeconds / 60L
   fn toSeconds: Long = _wholeSeconds
-  fn toMillis: Long = _wholeSeconds * 1000L + _rest / 1000000L
-  fn toMicros: Long = {
-    if (abs._seconds > 9223372036853L) _stop("the microseconds of this Duration don't fit in Long")
-    _wholeSeconds * 1000000L + _rest / 1000L
+  fn toMilliseconds: Long = _wholeSeconds * 1000L + _rest / 1000000L
+  fn toMicroseconds: Long = {
+    vl (whole, rest) = (_wholeSeconds, _rest / 1000L)
+    if (!_fitsLong(whole, rest, 9223372036854L, 775807L)) _stop("the microseconds of this Duration don't fit in Long")
+    whole * 1000000L + rest
   }
-  fn toNanos: Long = {
-    if (abs._seconds > 9223372035L) _stop("the nanoseconds of this Duration don't fit in Long")
-    _wholeSeconds * 1000000000L + _rest
+  fn toNanoseconds: Long = {
+    vl (whole, rest) = (_wholeSeconds, _rest)
+    if (!_fitsLong(whole, rest, 9223372036L, 854775807L)) _stop("the nanoseconds of this Duration don't fit in Long")
+    whole * 1000000000L + rest
   }
 
   // The seconds without a fraction, which has the same sign.
@@ -150,6 +152,11 @@ record Duration(_seconds: Long, _nanos: Int) extends Ordered[Duration],
 
 // Longer than from the first year to the last one.
 private vl _longest = 10000000000000L
+
+// 'seconds' and 'parts' of a second are what the largest Long consists of. The smallest one is a part further from 0.
+private fn _fitsLong(whole: Long, rest: Long, seconds: Long, parts: Long): Bool =
+  if (whole >= 0L) whole < seconds || whole == seconds && rest <= parts
+  else whole > -seconds || whole == -seconds && rest >= -parts - 1L
 
 private fn _tooLong(): Unit = _stop("this is too long for a Duration")
 
@@ -309,6 +316,6 @@ extension [T](future: Future[T]) {
 
 fn _clock_now(): Long = _native
 fn _clock_steady(): Long = _native
-private fn _clock_sleep(seconds: Long, nanoseconds: Int): Int = _native
-private fn _llvm_floor[T](x: T): T = _native
-private fn _llvm_round[T](x: T): T = _native
+private fn _clock_sleep(seconds: Long, nanoseconds: Int): Int = _native("waits")
+private fn _llvm_floor[T](x: T): T = _native("local", "ends")
+private fn _llvm_round[T](x: T): T = _native("local", "ends")

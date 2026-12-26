@@ -472,7 +472,7 @@ fn _objectOf(pairs: Array[(String, Json)]): Json = {
   Json.Object(Vector(items))
 }
 
-fn _json_join(path: String, key: String): String = _native
+fn _json_join(path: String, key: String): String = _native("local")
 
 // Between a 'Json' and other types. '_takeJson', '_makeJson' and '_absentJson' are code
 // that the compiler makes for each type. What has no short way goes through a text.
@@ -487,7 +487,7 @@ fn _asAt[T](json: Json, strict: Bool, place: () => String): Result[T, JsonError]
 
 fn _fromJson[T](json: Json, strict: Bool): Result[T, JsonError] = _takeJson[T](json) match {
   case Some(value) => Ok(value)
-  case None        => _readAll[T](_ownTextFrom(json), strict, true, JsonLimits(depth = 2147483647), special = true).mapErr(error => JsonError(error.reason, error.path, 0, 0))
+  case None        => _readAll[T](_ownTextFrom(json), _Reading(2147483647, strict, true, _Extra.Special)).mapErr(error => JsonError(error.reason, error.path, 0, 0))
 }
 
 fn _textFrom(json: Json): String = {
@@ -513,7 +513,7 @@ fn _throughText[T](value: T): Json = {
 fn _jsonOf[T](value: T): Json = _makeJson[T](value)
 fn _jsonBool(value: Bool): Json = Json.Bool(value)
 fn _jsonWhole(value: Long): Json = Json.Whole(value)
-fn _jsonUnsigned(value: ULong): Json = if (value <= 9223372036854775807L.toULong) Json.Whole(value.toLong) else Json.Number("$value")
+fn _jsonUnsigned(value: ULong): Json = if (value <= 9223372036854775807L.toULong) Json.Whole(value.toLong) else Json.Number(JsonDigits("$value"))
 fn _jsonText(value: String): Json = Json.Text(value)
 fn _jsonItself(value: Json): Json = if (value._isMissing) Json.Null else value
 fn _takeText(json: Json): String+ = json match {
@@ -526,7 +526,7 @@ fn _takeBool(json: Json): Bool+ = json match {
 }
 fn _takeWhole(json: Json, bits: Int): Long+ = json match {
   case Whole(value) if bits == -64                                                                                                                       => if (value >= 0) Some(value) else None
-  case Number(digits) if bits == -64 && _text_is_whole(digits, bits)                                                                                     => Some(_text_to_whole(digits))
+  case Number(digits) if bits == -64 && _text_is_whole(digits._text, bits)                                                                               => Some(_text_to_whole(digits._text))
   case Whole(value) if bits == 64 || (if (bits < 0) value >= 0 && value < (1L << -bits) else value >= -(1L << (bits - 1)) && value < (1L << (bits - 1))) => Some(value)
   case _                                                                                                                                                 => None
 }
@@ -539,5 +539,3 @@ fn _isNull(json: Json): Bool = json match {
   case Null => true
   case _    => false
 }
-
-fn _only[T](value: T): Array[T] = Array.fill(1, value)

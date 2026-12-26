@@ -73,31 +73,14 @@ record IntervalIndex[K, T](
     result
   }
 
-  fn filter(f: ((K, Span[T])) => Bool): IntervalIndex[K, T] = {
-    vl pairs = for (pair : _fresh if f(pair)) yield pair
-    IntervalIndex.from(pairs)
-  }
+  fn filter(f: ((K, Span[T])) => Bool): IntervalIndex[K, T] = IntervalIndex.from(_thoseThat(_fresh, f))
 
   fn partition(f: ((K, Span[T])) => Bool): (IntervalIndex[K, T], IntervalIndex[K, T]) = {
-    mt fitting = IntervalIndex[K, T]()
-    mt others = IntervalIndex[K, T]()
-    for (pair : this) if (f(pair)) fitting = fitting.append(pair) else others = others.append(pair)
-    (fitting, others)
+    vl (fitting, others) = _splitBy(_fresh, f)
+    (IntervalIndex.from(fitting), IntervalIndex.from(others))
   }
 
-  fn _write(name: String): Unit = {
-    printch(name)
-    printch('(')
-    mt isFirst = true
-    for ((key, span) : this) {
-      if (isFirst) isFirst = false
-      else printch(", ")
-      printch(key)
-      printch(" -> ")
-      printch(span)
-    }
-    printch(')')
-  }
+  fn _write(name: String): Unit = _writePairs(_fresh, name)
 
   object {
     fn from[K, T](pairs: _Items[(K, Span[T])]): IntervalIndex[K, T] = IntervalIndex[K, T]() + pairs

@@ -71,7 +71,19 @@ class Random(seed: Long, _isFromSystem: Bool = false) {
   fn sample[T](values: _Items[T], count: Int): Vector[T] = {
     vl size = values._array.size
     if (count < 0 || count > size) _stop("can't take a sample of $count from $size")
-    Vector(_mixed(values._array, count).take(count))
+    if (count.toLong * 16L < size.toLong) _few(values._array, count) else Vector(_mixed(values._array, count).take(count))
+  }
+
+  // The same choice as that of '_mixed', but it only remembers which elements would have moved.
+  private fn _few[T](items: Array[T], count: Int): Vector[T] = {
+    vl moved = MtMap[Int, Int]()
+    mt result = _room[T](count)
+    for (i : 0 until count) {
+      vl other = i + _below((items.size - i).toLong).toInt
+      _push(result, _get(items, moved.get(other).getOrElse(other)))
+      moved[other] = moved.get(i).getOrElse(i)
+    }
+    Vector(result)
   }
 
   // A copy whose first elements are random. This is the shuffle of Fisher and Yates.
@@ -92,8 +104,8 @@ class Random(seed: Long, _isFromSystem: Bool = false) {
   // A number from 0 until 'count', which is at most 2^32. Every one is equally likely.
   private fn _below(count: Long): Long =
     if (count > 2147483647L) {
-      mt result = long() >>> 31
-      while (result >= count) result = long() >>> 31
+      mt result = long() >>> 32
+      while (result >= count) result = long() >>> 32
       result
     } else {
       // Lemire's method: the upper half of a product is the result. A few
@@ -123,4 +135,4 @@ private vl _shared = Random(0L, true)
 
 private fn _random_fill(numbers: Array[Long]): Int = _native
 private fn _random_key(numbers: Array[Long]): Int = _native
-private fn _llvm_sqrt[T](x: T): T = _native
+private fn _llvm_sqrt[T](x: T): T = _native("local", "ends")

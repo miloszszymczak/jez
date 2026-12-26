@@ -40,7 +40,7 @@ record FormPart(name: String, body: Bytes, fileName: String+ = None, kind: Strin
   fn text: Result[String, Error] = body.toText
 }
 
-fn _isKind(request: Request, kind: String): Bool = request.headers.get("Content-Type").getOrElse("").split(";")[0].trim.toLowerCase == kind
+fn _isKind(request: Request, kind: String): Bool = request.headers._kind == kind
 
 fn _formOf(request: Request): Result[Vector[(String, String)], HttpError] =
   if (_isKind(request, "multipart/form-data")) {
@@ -109,7 +109,7 @@ fn _formPartsOf(request: Request): Result[Vector[FormPart], HttpError] = {
 
 private fn _part(bytes: Array[Byte], start: Int, end: Int): Bytes = {
   vl result = _fullBytes(end - start)
-  _http_copy(bytes, start, end, result, 0)
+  _bytes_copy(bytes, start, end, result, 0)
   Vector(result)
 }
 
@@ -156,7 +156,7 @@ fn _partsRequest(path: String, parts: Vector[FormPart]): Request = {
   vl result = _fullBytes(size)
   mt at = 0
   for (bytes : all) {
-    _http_copy(bytes._toArray, 0, bytes.size, result, at)
+    _bytes_copy(bytes._toArray, 0, bytes.size, result, at)
     at += bytes.size
   }
   Request("POST", path, Headers._create("Content-Type" -> "multipart/form-data; boundary=$boundary"), Vector(result))

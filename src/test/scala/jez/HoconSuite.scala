@@ -120,6 +120,14 @@ class HoconSuite extends WorkerChecks:
       s"Hocon.read[Server](${text("host = a\nprot = 1")}, strict = true).isErr" -> "true")
   }
 
+  test("all mistakes at once") {
+    lines("record Server(host: String, port: Int = 80, wait: Duration)",
+      s"Hocon.validate[Server](${text("host = [1]\nport = many\nwait = 10s")}).mapErr(_.map(_.message))" ->
+        "Err(Vector(host: expected a text, found a list (line 1, column 8), port: expected a whole number, found \"many\" (line 2, column 8)))",
+      s"Hocon.validate[Server](${text("host = a, wait = 10s")})" -> "Ok(Server(a, 80, PT10S))",
+      s"Hocon.validate[Server](${text("a = [1")}).mapErr(_.size)" -> "Err(1)")
+  }
+
   test("JSON itself stays strict") {
     lines("record Size(size: Int)\nrecord Name(name: String)",
       "Json.read[Size](\"{\\\"size\\\":\\\"5\\\"}\").isErr" -> "true",

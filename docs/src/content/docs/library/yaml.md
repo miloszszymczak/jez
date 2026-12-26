@@ -43,10 +43,12 @@ tags:
 | Function | What it gives |
 | --- | --- |
 | `Yaml.read[T](text)` | A `Result` with a value of the type |
+| `Yaml.load[T](path)` | The same from a file |
+| `Yaml.validate[T](text)` | The same, but with [all mistakes](/jez/library/json/#all-mistakes-at-once) and not only the first one |
 | `Yaml.parse(text)` | A `Result` with a `Json`, for [reaching in](/jez/library/json/#reaching-in) and all its other functions |
 | `Yaml.readAll[T](text)`, `Yaml.parseAll(text)` | The same for a text with several documents, as a `Vector` |
 
-A mistake is a `JsonError` with the reason, the path, the line and the column. All four functions take the same arguments after the text:
+A mistake is a `JsonError` with the reason, the path, the line and the column. All these functions take the same arguments after the text or the path:
 
 - `strict = true` makes fields that the record doesn't have a mistake, and also tags that have no meaning here.
 - `lastWins = true` allows a key that is there twice. The last one counts.

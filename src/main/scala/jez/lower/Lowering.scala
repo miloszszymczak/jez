@@ -3,7 +3,7 @@ package jez.lower
 import scala.collection.mutable
 
 import jez.core
-import jez.core.{BinaryOp, CheckedOp}
+import jez.core.{BinaryOp, CheckedOp, Effect, Pass}
 import jez.core.Expr as Core
 import jez.syntax.{SourceError, Sources, Span}
 import jez.typed.*
@@ -32,8 +32,8 @@ object Lowering:
     * program needs endlessly many copies of a generic definition, or if a
     * generic definition compares or prints functions.
     */
-  def lower(program: Program, mode: BuildMode, sources: Sources): Either[String, core.Program] =
-    attempt(program, mode, sources)(_.program(program.main))
+  def lower(program: Program, mode: BuildMode, sources: Sources, without: Set[Pass] = Set.empty): Either[String, core.Program] =
+    attempt(program, mode, sources, without)(_.program(program.main, program.others))
 
   /** What the compiler decides about the steps of `Dataset`s and of chains, for tests. */
   private[jez] def decisions(program: Program, mode: BuildMode, sources: Sources): Either[String, List[Boolean]] =
@@ -42,8 +42,8 @@ object Lowering:
       lowering.decisions.toList.map(_._2)
     }
 
-  private def attempt[A](program: Program, mode: BuildMode, sources: Sources)(run: Lowering => A): Either[String, A] =
-    try Right(run(Lowering(mode, sources, Library.standard.stopsWith(program.imported))))
+  private def attempt[A](program: Program, mode: BuildMode, sources: Sources, without: Set[Pass] = Set.empty)(run: Lowering => A): Either[String, A] =
+    try Right(run(Lowering(mode, sources, Library.standard.stopsWith(program.imported), without)))
     catch
       case unsupported: Unsupported => Left(s"${sources.main}: ${unsupported.getMessage}")
       case mistake: Mistake         => Left(sources.render(mistake.error))
@@ -57,25 +57,11 @@ object Lowering:
     val endText = "jez_end_text"
     val beginLine = "jez_begin_line"
     val endLine = "jez_end_line"
-    /** Both take over a `_Task` and its state. */
-    val startTask = Set("jez_future_start", "jez_parallel_start")
     val cancelFuture = "jez_future_cancel"
-
-    /** The work of a `Future` can be cancelled in these. */
-    val waiting = Set("jez_future_wait", "jez_future_check", "jez_clock_sleep", "jez_input_read", "jez_channel_wait", "jez_net_wait")
 
     /** Closes what a `_Socket` stands for. */
     val dropSocket = "jez_net_drop"
 
-    /** In these too, but with the lock of a `Shared` they never wait, because the work then stays on one thread. */
-    val waitingForParts = Set("jez_parallel_wait", "jez_parallel_check")
-
-    /** What the names of functions start with that give the same result each time and change nothing. */
-    private val pure = List("jez_text_", "jez_bytes_", "jez_character_", "jez_math_", "jez_zone_", "jez_decimal_", "jez_csv_field_", "jez_csv_put_", "jez_json_", "jez_avro_", vector, exact, "llvm.")
-    private val pureOnes = Set(writeString, writeCharacter, beginText, endText)
-
-    /** Whether nobody can notice when and on which thread a function in C runs. */
-    def isPure(function: External): Boolean = function.stops || pureOnes(function.name) || pure.exists(function.name.startsWith)
     val characterFrom = "jez_character_from"
     val characterAt = "jez_character_at"
     val equal = "jez_text_equal"
@@ -86,30 +72,31 @@ object Lowering:
     val stop = "jez_stop_with"
     val stopAtIndex = "jez_stop_with_index"
     val hashText = "jez_text_hash"
-    val hashDecimal = "jez_decimal_hash"
     val longHashText = "jez_text_long_hash"
 
+    private val running = Set(Effect.Local, Effect.Runs)
+    private val ending = Set(Effect.Local, Effect.Ends)
+
     val all: List[External] = List(
-      External(writeString, List(CoreType.Text), CoreType.Unit),
-      External(writeCharacter, List(CoreType.Int32), CoreType.Unit),
-      External(beginText, Nil, CoreType.Unit),
-      External(endText, Nil, CoreType.Text),
+      External(writeString, List(CoreType.Text), CoreType.Unit, effects = running),
+      External(writeCharacter, List(CoreType.Int32), CoreType.Unit, effects = running),
+      External(beginText, Nil, CoreType.Unit, effects = running),
+      External(endText, Nil, CoreType.Text, effects = running),
       External(beginLine, Nil, CoreType.Unit),
       External(endLine, Nil, CoreType.Unit),
       External(cancelFuture, List(CoreType.Array(CoreType.Int64)), CoreType.Unit),
       External(dropSocket, List(CoreType.Int64), CoreType.Unit),
-      External(characterFrom, List(CoreType.Text, CoreType.Int32), CoreType.Int32),
-      External(characterAt, List(CoreType.Text, CoreType.Int32), CoreType.Int32),
-      External(equal, List(CoreType.Text, CoreType.Text), CoreType.Bool),
-      External(compare, List(CoreType.Text, CoreType.Text), CoreType.Int32),
-      External(copy, List(CoreType.Text), CoreType.Text),
-      External(join, List(CoreType.Text, CoreType.Text), CoreType.Text, takes = Set(0)),
-      External(joinCharacter, List(CoreType.Text, CoreType.Int32), CoreType.Text, takes = Set(0)),
+      External(characterFrom, List(CoreType.Text, CoreType.Int32), CoreType.Int32, effects = running),
+      External(characterAt, List(CoreType.Text, CoreType.Int32), CoreType.Int32, effects = running),
+      External(equal, List(CoreType.Text, CoreType.Text), CoreType.Bool, effects = ending),
+      External(compare, List(CoreType.Text, CoreType.Text), CoreType.Int32, effects = ending),
+      External(copy, List(CoreType.Text), CoreType.Text, effects = running),
+      External(join, List(CoreType.Text, CoreType.Text), CoreType.Text, takes = Set(0), effects = ending),
+      External(joinCharacter, List(CoreType.Text, CoreType.Int32), CoreType.Text, takes = Set(0), effects = ending),
       External(stop, List(CoreType.Text, CoreType.Text), CoreType.Unit, stops = true),
       External(stopAtIndex, List(CoreType.Text, CoreType.Int32, CoreType.Int32), CoreType.Unit, stops = true),
-      External(hashText, List(CoreType.Text), CoreType.Int32),
-      External(hashDecimal, List(CoreType.Float64), CoreType.Int32),
-      External(longHashText, List(CoreType.Text), CoreType.Int64)
+      External(hashText, List(CoreType.Text), CoreType.Int32, effects = ending),
+      External(longHashText, List(CoreType.Text), CoreType.Int64, effects = ending)
     )
 
   /** What the names of functions from CORE-MATH start with. */
@@ -224,7 +211,7 @@ object Lowering:
 /** Something that a function value uses from the code around it. */
 private final case class Use(name: String, tpe: Type, isInLibrary: Boolean)
 
-private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
+private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, without: Set[Pass]):
   import Lowering.{Chain, Isolated, Isolation, KnownFunction, Mistake, Runtime, Source, Step, Unsupported, answerName, largestType, placeParam}
 
   private val library = Library.standard
@@ -234,6 +221,9 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
 
   private val functions = List.newBuilder[core.Function]
   private val requested = mutable.Set.empty[String]
+
+  /** The functions that come from the program, and not from the library. */
+  private val ofProgram = mutable.Set.empty[String]
   private val waiting = mutable.Queue.empty[() => core.Function]
   private val dataTypes = DataTypes()
   private var temporaries = 0
@@ -292,6 +282,8 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
   /** The functions of the library that are written in C. */
   private val natives = mutable.LinkedHashMap.empty[String, core.External]
 
+  private def externals: List[core.External] = (Runtime.all ++ natives.values).distinctBy(_.name)
+
   /** What the type parameters of the current copy stand for. */
   private var typeParams = Map.empty[TypeParam, Type]
   private val names = mutable.Map.empty[Variable, String]
@@ -303,8 +295,9 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
   private val capturedBy = mutable.Map.empty[Signature, List[Variable]]
   private val mutableNames = mutable.Set.empty[String]
 
-  def program(main: Signature): core.Program =
+  def program(main: Signature, others: List[(Signature, List[Type])] = Nil): core.Program =
     val entry = request(main, Nil)
+    val all = others.map((function, types) => request(function, types))
     // Going over the cases can ask for functions, and those can add cases.
     var finished = List.empty[core.Function]
     var before = -1
@@ -317,8 +310,8 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
     checkIsolation(found)
     val globals = ordered(written)
     for (name, answer) <- answers do decisions(name) = answer(found)
-    val all = decided(written, entry :: globals.map(_.start) ++ taskRunner)
-    core.Program(all, entry, dataTypes.layouts, dataTypes.arrays.toList, (Runtime.all ++ natives.values).distinctBy(_.name), globals, taskRunner)
+    val used = decided(written, entry :: all ++ globals.map(_.start) ++ taskRunner)
+    core.Program(used, entry, dataTypes.layouts, dataTypes.arrays.toList, externals, globals, taskRunner)
 
   /** Puts in what `later` has asked for. Only the functions that something still uses stay. */
   private def decided(functions: List[core.Function], roots: List[String]): List[core.Function] =
@@ -413,7 +406,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
     */
   private def request(function: Signature, typeArgs: List[Type], known: Map[Variable, KnownFunction] = Map.empty, chain: Option[Chain] = None): String =
     function.body match
-      case Expr.Native(_) =>
+      case Expr.Native(_, effects) =>
         // C has a function for each type.
         val isFloat = typeArgs.exists(_.known == Type.Float)
         val suffix = if isFloat then "f" else ""
@@ -424,9 +417,9 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
           case name            => s"jez$name$suffix"
         def typeOf(tpe: Type) = coreType(tpe.replace(function.typeParams.zip(typeArgs).toMap))
         natives.getOrElseUpdate(name, {
-          val startsTask = Runtime.startTask(name)
+          val startsTask = effects(Effect.Starts)
           if startsTask then taskRunner = Some(request(library.function("_run_task"), Nil))
-          core.External(name, function.parameters.map(p => typeOf(p.variable.tpe)), typeOf(function.result), takes = if startsTask then Set(0, 1) else Set.empty, waits = Runtime.waiting(name) || Runtime.waitingForParts(name))
+          core.External(name, function.parameters.map(p => typeOf(p.variable.tpe)), typeOf(function.result), takes = if startsTask then Set(0, 1) else Set.empty, effects = effects)
         })
         name
       case body =>
@@ -442,6 +435,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
           Chain(source, chain.steps.zipWithIndex.map((step, i) => step.renamed(s"step$i")))
         }
         val name = nameOf(function, typeArgs) + all.flatMap(known.get).map(f => s" with ${f.name}").mkString + through.fold("")(chain => s" over ${chain.name}")
+        if !function.isLibrary then ofProgram += name
         requestOnce(name) {
           typeParams = function.typeParams.zip(typeArgs).toMap
           isInLibrary = function.isLibrary
@@ -850,7 +844,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
     case Expr.Collect(result, value) => Core.Append(nameFor(result), expr(value))
     case Expr.FromArray(array, tpe)  => fromArray(array, actual(tpe))
     case builtin: Expr.Builtin       => this.builtin(builtin)
-    case Expr.Native(_)              => throw IllegalArgumentException("a function in C has no body")
+    case Expr.Native(_, _)           => throw IllegalArgumentException("a function in C has no body")
     case Expr.Format(pieces)         => format(pieces)
     case Expr.Join(left, right)      => join(expr(left), right)
 
@@ -911,14 +905,14 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
       else if (owner eq DataType.Collection) && function.name.startsWith("_parallel") then Some(Isolation.InParallel)
       else if owner.isImported && !isInLibrary && owner.name == "Server" then Some(Isolation.InRoute)
       else if owner.isImported && !isInLibrary && owner.name == "Listener" then Some(Isolation.InServe)
-      else if owner.isImported && !isInLibrary && owner.name == "Stream" then Option.when(!Set("each", "fold")(function.name))(Isolation.InStream)
+      else if owner.isImported && !isInLibrary && owner.name == "Stream" then Option.when(!Set("foreach", "foldLeft")(function.name))(Isolation.InStream)
       else if !owner.isShared then None
       else if function.name == "_create" then Some(Isolation.ForShared)
       else Option.when(function.name == "use")(Isolation.InUse)
     }
     if function.isLibrary && function.name == "_create" && function.owner.exists(_.isChannel) then sent += (("Channel", types.head, call.span))
     if !isInLibrary && function.name == "send" && function.owner.exists(owner => owner.isImported && owner.isLibrary && owner.name == "Topic") then sent += (("Topic", types.head, call.span))
-    if isolation.contains(Isolation.InStream) && Set("ahead", "from", "mapParallel", "merge", "timeout")(function.name) then
+    if isolation.contains(Isolation.InStream) && Set("ahead", "from", "groupedWithin", "mapParallel", "merge", "timeout")(function.name) then
       for tpe <- types do sent += ((s"Stream with '${function.name}'", tpe, call.span))
     // In a lambda, the checks see where a function value comes from.
     def isUnnamed(value: Expr) = !value.isInstanceOf[Expr.Read]
@@ -1602,8 +1596,12 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
     val inputs = inputTypes.map(Use("", _, isInLibrary = false)) ++ functions.flatMap(_.uses)
     val isWhole = passing == Chains.Passing.Whole && !steps.exists(_.endsEarly)
     def isPossible = later { answers =>
-      // Nobody can see the order of functions that only calculate, as long as all of them run.
-      areSimple && (isWhole || alwaysEnd(steps, answers)) && answers.onlyCalculates(name, inputs) || canWait(startType, steps, answers)
+      // Nobody can see the order of functions that only calculate, as long as all of them run and at most
+      // one of them can stop the program or go on forever. With two, one loop could meet the other one first.
+      def keepsFailure =
+        val ofSteps = steps.flatMap(_.function).count(work => !answers.effects.alwaysEnds(work.name))
+        ofSteps == 0 || isWhole && ofSteps == 1 && !answers.canFail(name, known.map(_._2), steps.flatMap(_.function))
+      areSimple && keepsFailure && answers.onlyCalculates(name, inputs) || canWait(startType, steps, answers)
     }
 
     val from = start match
@@ -1615,7 +1613,9 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
       case Nil           => body(values)
     val together = withFields(steps.flatMap(_.values.map(_._1)), Nil)(fields => callOnChain(name, method, types, from ++ fields, known, others, call.span))
     // Lazy steps are meant to run like that.
-    if isLazy(data) then together else Core.If(isPossible, together, directCall(call))
+    if isLazy(data) then together
+    else if without(Pass.Fusion) then directCall(call)
+    else Core.If(isPossible, together, directCall(call))
 
   private def alwaysEnd(steps: List[Step], answers: Answers): Boolean =
     steps.flatMap(_.function).forall(work => answers.effects.alwaysEnds(work.name))
@@ -1647,6 +1647,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
         case _ => withCopies(List(expr(start)))(copies => overChain(Chain(Source.Items(startType, core.Param(copies.head.name, coreType(startType)), ""), steps), body, and))
     }
     if isLazy(values.tpe) then together
+    else if without(Pass.Fusion) then overElements(actual(values.tpe), directCall(values), body, and)
     else Core.If(later(canWait(startType, steps, _)), together, overElements(actual(values.tpe), directCall(values), body, and))
 
   /** Gives each value a name of its own. */
@@ -1674,7 +1675,8 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
   /** Whether evaluating something does nothing else, so that it doesn't matter when it happens. */
   private def isSimple(value: Expr): Boolean = value match
     case _: (Expr.WholeNumber | Expr.DecimalNumber | Expr.Bool | Expr.Character | Expr.Text | Expr.Read | Expr.ReadValue) | Expr.UnitValue => true
-    case Expr.Negate(operand)                                                                                                             => isSimple(operand)
+    // The smallest whole number has no opposite.
+    case Expr.Negate(operand) => (mode == BuildMode.Release || operand.isInstanceOf[Expr.WholeNumber] || actual(operand.tpe).holdsDecimal) && isSimple(operand)
     case Expr.MakeArray(_, elements)                                                                                                      => elements.forall(isSimple)
     case _                                                                                                                                => false
 
@@ -1826,6 +1828,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
             ).flatMap(elementTypes)
           case other => List(other)
         later(answers => parts.forall(answers.canShare))
+      case Operation.SameValue => sameValue(actual(arg(0).tpe), expr(arg(0)), expr(arg(1)))
       case Operation.Hash => hash(actual(arg(0).tpe), expr(arg(0)))
       case Operation.LongHash => longHash(actual(arg(0).tpe), expr(arg(0)))
       case Operation.HasRank(tpe) => Core.BoolConst(hasRank(actual(tpe)))
@@ -1838,6 +1841,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
         if mode == BuildMode.Release then Core.UnitConst
         else Core.Call(Runtime.stop, List(Core.Local(placeParam), Core.TextConst(tooBig(actual(tpe)))))
       case Operation.Rank         => rank(actual(arg(0).tpe), expr(arg(0)))
+      case Operation.WrappingAdd => Core.Binary(if actual(builtin.tpe).isWhole then BinaryOp.WrappingAdd else BinaryOp.DecimalAdd, expr(arg(0)), expr(arg(1)))
       case Operation.Add  => adding(actual(builtin.tpe), expr(arg(0)), expr(arg(1)))
       case Operation.Zero =>
         actual(builtin.tpe) match
@@ -2039,6 +2043,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
     */
   private def checkIsolation(answers: Answers): Unit =
     import answers.{needs, sharing}
+    val waits = externals.filter(_.effects(Effect.Waits)).map(_.name).toSet
     for (tpe, span) <- spread; element <- elementTypes(tpe); reason <- sharing.problem(Use("", element, isInLibrary = false)) do
       throw Mistake(SourceError(s"'parallel' can't work with ${element.show}, because $reason", span))
     for (name, tpe, span) <- sent.sortBy(_._1 == "Channel"); reason <- sharing.problem(Use("", tpe, isInLibrary = false)) do
@@ -2050,15 +2055,15 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
       val (read, called) = needs.usedBy(work.name)
       for (value, global) <- fileValues if read(global.name) && !global.isOwn; tpe <- value.tpe; reason <- sharing.problem(Use(value.name, tpe, value.isLibrary)) do
         fail(s"use '${value.name}'", reason)
-      if kind == Isolation.InUse && called.exists(Runtime.waiting) then fail("wait", "the others need the data in the meantime")
+      if kind == Isolation.InUse && called.exists(waits) then fail("wait", "the others need the data in the meantime")
 
   /** What is known about the program once all of its functions are there. */
   private final class Answers(functions: List[core.Function]):
     lazy val needs = Needs(functions, Map.empty, Map.empty)
     val sharing = Sharing(behind, layout => usesBehind.getOrElse(layout, Vector.empty), layoutOf, data => dataTypes.isObserved(keyOf(data)))
-    val effects = Effects(functions)
+    val effects = Effects(functions, externals)
     private lazy val written = functions.map(_.name).toSet ++ answers.map(_._1)
-    private lazy val pure = (Runtime.all ++ natives.values).filter(Runtime.isPure).map(_.name).toSet
+    private lazy val pure = externals.filter(one => one.stops || one.effects(Effect.Local)).map(_.name).toSet
     private val known = mutable.Map.empty[String, Boolean]
 
     def canShare(tpe: Type): Boolean = sharing.problem(Use("", tpe, isInLibrary = false)).isEmpty
@@ -2073,6 +2078,12 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
     private def readsOnlyFixed(names: Set[String]): Boolean = fileValues.forall { (value, global) =>
       !names(global.name) || !global.isOwn && value.tpe.forall(tpe => sharing.problem(Use(value.name, tpe, value.isLibrary)).isEmpty)
     }
+
+    /** Whether the method at the end of a chain can stop the program, or go on forever, apart from the `steps` in front of it.
+      * The loops of the library end, but nobody knows that of those in the program.
+      */
+    def canFail(method: String, work: List[KnownFunction], steps: List[KnownFunction]): Boolean =
+      work.exists(one => !effects.alwaysEnds(one.name)) || effects.canStop(method, written = ofProgram, except = (work ++ steps).map(_.name).toSet)
 
     /** Whether a function gives a result and does nothing else that anybody can notice. `inputs` are what it gets. */
     def onlyCalculates(name: String, inputs: List[Use]): Boolean =
@@ -2119,6 +2130,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
     val uses = captured(lambda).flatMap { variable =>
       outerFunctions.get(variable).fold(List(Use(variable.name, actual(variable.tpe), isInLibrary)))(_.uses)
     }
+    if !isInLibrary then ofProgram += name
     KnownFunction(name, tpe, fields, uses)
 
   /** The function that an expression surely stands for, if the compiler can tell. */
@@ -2449,6 +2461,8 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
     case Type.Data(DataType.List, args)      => callLibrary("_sameLists", args, left, right)
     case Type.Data(DataType.Map | DataType.MtMap, args)   => callLibrary("_sameTables", args, left, right)
     case Type.Data(DataType.Set | DataType.MtSet, args)   => callLibrary("_sameTables", args :+ Type.Unit, left, right)
+    case Type.Data(DataType.SortedMap, args)              => callLibrary("_sameMaps", args, left, right)
+    case Type.Data(DataType.SortedSet, args)              => callLibrary("_sameSets", args, left, right)
     case Type.Data(DataType.MtPriorityQueue, _) =>
       throw Unsupported(s"'$current' compares priority queues, which have no order that could be compared")
     case data @ Type.Data(definition, _) if definition.isCollection =>
@@ -2536,6 +2550,18 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
 
   // Hashes
 
+  /** Keep IEEE comparisons for scalar expressions. Keys and the fields of
+    * compound values need a reflexive comparison, including for NaNs.
+    */
+  private def sameValue(tpe: Type, left: Core, right: Core): Core =
+    if !tpe.holdsDecimal then equal(tpe, left, right)
+    else once(left) { a =>
+      once(right) { b =>
+        val bothNaN = both(Core.Binary(BinaryOp.DecimalNotEqual, a, a), Core.Binary(BinaryOp.DecimalNotEqual, b, b))
+        Core.If(Core.Binary(BinaryOp.DecimalEqual, a, b), Core.BoolConst(true), bothNaN)
+      }
+    }
+
   /** Equal values have the same hash. */
   private def hash(tpe: Type, value: Core): Core =
     def constant(value: Int): Core = Core.Int32Const(value)
@@ -2551,8 +2577,8 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
       case Type.Bool         => Core.If(value, constant(1), constant(0))
       case Type.Unit            => Core.Then(value, constant(0))
       case Type.String          => Core.Call(Runtime.hashText, List(value))
-      case Type.Double          => Core.Call(Runtime.hashDecimal, List(value))
-      case Type.Half | Type.Float => Core.Call(Runtime.hashDecimal, List(Core.Convert(value, core.Type.Float64)))
+      // The numeric rank already normalizes signed zeros and all NaN payloads.
+      case Type.Double | Type.Half | Type.Float => hash(Type.Long, rank(tpe, value))
       case data @ Type.Data(definition, _) =>
         if definition.isChangeable then throw Unsupported(s"${tpe.show} can't be the key of a map or an element of a set, because its content can change")
         else if definition.isCollection || (definition eq DataType.Exact) then callMethod(data, "_hash", value)
@@ -2632,7 +2658,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
       val index = Core.Local("index")
       def here(array: Core)(use: Core => Core): Core = once(Core.Element(array, index))(use)
       val isInside = Core.Binary(BinaryOp.SignedLess, index, Core.Length(left))
-      val sameHere = here(left)(first => here(right)(second => equal(element, first, second)))
+      val sameHere = here(left)(first => here(right)(second => sameValue(element, first, second)))
       val next = Core.Assign("index", Core.Binary(BinaryOp.WrappingAdd, index, Core.Int32Const(1)))
       // The loop ends at the first difference.
       val search = Core.Then(Core.While(both(isInside, sameHere), next), not(isInside))
@@ -2663,7 +2689,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
       val (left, right) = (Core.Local("left"), Core.Local("right"))
       val fieldTests = data.definition.cases.map { dataCase =>
         dataCase.fieldTypes(data.args).zipWithIndex.map { (tpe, index) =>
-          equal(tpe, Core.Field(left, dataCase.index, index), Core.Field(right, dataCase.index, index))
+          sameValue(tpe, Core.Field(left, dataCase.index, index), Core.Field(right, dataCase.index, index))
         }.reduceRightOption(both).getOrElse(Core.BoolConst(true))
       }
       val sameFields = perCase(data, left)(dataCase => fieldTests(dataCase.index))
@@ -2678,7 +2704,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops):
     requestOver(name) {
       val (left, right) = (Core.Local("left"), Core.Local("right"))
       val params = List(core.Param("left", coreType(data)), core.Param("right", coreType(data)))
-      val choices = behind(data).zipWithIndex.map((tpe, index) => equal(tpe, Core.Field(left, index, 0), Core.Field(right, index, 0)))
+      val choices = behind(data).zipWithIndex.map((tpe, index) => sameValue(tpe, Core.Field(left, index, 0), Core.Field(right, index, 0)))
       val sameType = Core.Binary(BinaryOp.Equal, Core.CaseOf(left), Core.CaseOf(right))
       core.Function(name, params, core.Type.Bool, both(sameType, choosing(left, choices, name, params)))
     }

@@ -1,4 +1,6 @@
 // Inserts keys into a red-black tree that never changes: each insertion makes a new path.
+import measure.rounds
+
 enum Color { case Red, Black }
 
 enum Tree {
@@ -60,9 +62,5 @@ fn round(): Long = {
 }
 
 fn main(): Unit = {
-  mt i = 0
-  while (i < 40) {
-    print(round())
-    i += 1
-  }
+  rounds(_ => round())
 }

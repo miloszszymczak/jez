@@ -162,6 +162,17 @@ print(1e10)
 1.0E10
 ```
 
+These rules hold in both kinds of builds:
+
+- Two types in one calculation give the larger one: `Int` and `Long` make a `Long`, and `Int` and `Double` a `Double`.
+- `/` drops the fraction, and `%` has the sign of the left number: `-7 / 2` is `-3`, and `-7 % 2` is `-1`.
+- Shifts count modulo the size of the type, so `1 << 33` is `2`. `>>` keeps the sign, and `>>>` fills up with zeros.
+- An index and the size of a collection are an `Int`, and an index out of range always stops the program.
+- `Float`, `Double` and `Half` follow IEEE 754. They hold binary fractions, so `0.1 + 0.2` is `0.30000000000000004`. A result that is too big is `Infinity`, and `0.0 / 0.0` is `NaN`, for which `==` is always `false`.
+- As the key of a map, in `distinct`, and inside records, enums and collections that are compared, `NaN` equals itself, and `0.0` equals `-0.0`.
+
+Where a program needs one behavior in both builds, [`jez.math`](/jez/library/random-math/#results-that-are-too-big) has functions such as `wrappingAdd`, `checkedAdd` and `saturatingAdd`. The collections and packages of jez follow the same rules: `sum` stops a development build at the place of the call.
+
 ### Numbers without a sign
 
 `ULong` goes from 0 to 18,446,744,073,709,551,615. It is for hashes, bits and numbers that other systems give out. It calculates as itself, and a result below 0 stops a development build:

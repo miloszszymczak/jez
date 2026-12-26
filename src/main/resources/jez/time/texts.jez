@@ -57,10 +57,10 @@ fn _isoDateTime(text: String, hasZ: Bool): DateTime+ = _isoDate(text, false) mat
   case None       => None
 }
 
-fn _text_of_date(year: Int, month: Int, day: Int): String = _native
-fn _text_of_time(hour: Int, minute: Int, second: Int, hasSeconds: Bool): String = _native
-fn _text_iso_date(text: String, isWhole: Bool): Int = _native
-fn _text_iso_time(text: String, start: Int, hasZ: Bool): Long = _native
+fn _text_of_date(year: Int, month: Int, day: Int): String = _native("local", "runs")
+fn _text_of_time(hour: Int, minute: Int, second: Int, hasSeconds: Bool): String = _native("local", "runs")
+fn _text_iso_date(text: String, isWhole: Bool): Int = _native("local", "runs")
+fn _text_iso_time(text: String, start: Int, hasZ: Bool): Long = _native("local", "runs")
 
 // Goes through a text. After the first thing that is wrong, 'isRight' is false and the results mean nothing.
 class _Reader(text: String) {

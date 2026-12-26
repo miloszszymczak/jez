@@ -26,7 +26,7 @@ record Instant(_seconds: Long, _nanos: Int) extends Ordered[Instant], _FromInsta
 
   // Since 1970, rounded down.
   fn toSeconds: Long = _seconds
-  fn toMillis: Long = _seconds * 1000L + (_nanos / 1000000).toLong
+  fn toMilliseconds: Long = _seconds * 1000L + (_nanos / 1000000).toLong
 
   fn _write(name: String): Unit = printch("${_dateTimeText(utc, true)}Z")
 
@@ -37,7 +37,7 @@ record Instant(_seconds: Long, _nanos: Int) extends Ordered[Instant], _FromInsta
     }
     fn epoch: Instant = Instant(0L, 0)
     fn ofSeconds(seconds: Long): Instant = _instant(seconds, 0L)
-    fn ofMillis(millis: Long): Instant = _instant(_floorDiv(millis, 1000L), _floorMod(millis, 1000L) * 1000000L)
+    fn ofMilliseconds(millis: Long): Instant = _instant(_floorDiv(millis, 1000L), _floorMod(millis, 1000L) * 1000000L)
 
     // Any offset is fine, such as in '2026-12-24T18:30:00+01:00'.
     fn parse(text: String): Result[Instant, Error] = _isoDateTime(text, true) match {
@@ -216,10 +216,10 @@ fn _zonedWith(at: DateTime, offset: Int, zone: Zone): Result[Zoned, Error] = {
   else Ok(Zoned(Instant(seconds, at.time.nanosecond), zone, offset))
 }
 
-private fn _zone_find(name: String): Int = _native
-private fn _zone_system(): String = _native
-private fn _zone_start(zone: Int, seconds: Long): Long = _native
-private fn _zone_end(zone: Int, seconds: Long): Long = _native
-private fn _zone_offset(zone: Int, seconds: Long): Int = _native
-private fn _zone_is_summer(zone: Int, seconds: Long): Bool = _native
-private fn _zone_letters(zone: Int, seconds: Long): String = _native
+private fn _zone_find(name: String): Int = _native("local")
+private fn _zone_system(): String = _native("local")
+private fn _zone_start(zone: Int, seconds: Long): Long = _native("local")
+private fn _zone_end(zone: Int, seconds: Long): Long = _native("local")
+private fn _zone_offset(zone: Int, seconds: Long): Int = _native("local")
+private fn _zone_is_summer(zone: Int, seconds: Long): Bool = _native("local")
+private fn _zone_letters(zone: Int, seconds: Long): String = _native("local")

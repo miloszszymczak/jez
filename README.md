@@ -80,7 +80,7 @@ The documentation is at https://jez-lang.github.io/jez/. The pages in `docs` des
 
 ## Speed
 
-`benchmarks` has the same programs in jez and Java. `python3 benchmarks/run.py` compares them. Java is timed after it has warmed up, and jez from the start of the program. `python3 benchmarks/math/run.py` compares ways to calculate the functions of `jez.math`, and `benchmarks/math/results.csv` has the numbers behind the current choice.
+`benchmarks` has the same programs in jez and Java. `python3 benchmarks/run.py` compares them. Each round is timed on its own, without printing, and both languages count once they are warm. `--kernels` compares a chain of steps with C, and `--builds` times the compiler. `python3 benchmarks/math/run.py` compares ways to calculate the functions of `jez.math`, and `benchmarks/math/results.csv` has the numbers behind the current choice.
 
 ## How the compiler works
 
