@@ -61,6 +61,7 @@ export default defineConfig({
             'library/network',
             'library/http',
             'library/sql',
+            'library/sqlite-mysql',
             'library/time',
             'library/random-math',
           ],

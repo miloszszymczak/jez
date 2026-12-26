@@ -67,7 +67,7 @@ Building never runs code of a package. A package can only have code in jez, apar
 
 ## Native packages
 
-Some parts of jez follow something outside of it, such as a database, so they are packages with versions of their own: `postgres` and `avro`. They contain C, and use functions of the library that nobody else can, because those skip checks that keep programs safe. `native = 1` in `project.jp` allows both. The number is the version of what the compiler offers them, and a compiler without that version says so.
+Some parts of jez follow something outside of it, such as a database, so they are packages with versions of their own: `postgres`, `sqlite`, `mysql` and `avro`. They contain C, and use functions of the library that nobody else can, because those skip checks that keep programs safe. `native = 2` in `project.jp` allows both. The number is the version of what the compiler offers them, and a compiler without that version says so.
 
 - jez only takes them from a folder on this computer and from `github.com/jez-lang`.
 - A program can have only one version of each.

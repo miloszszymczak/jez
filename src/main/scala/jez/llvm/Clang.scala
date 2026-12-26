@@ -104,7 +104,7 @@ object Clang:
   /** The part of every program that is written in C, as one file. The headers are the ones that native packages include. */
   private lazy val runtime: Array[Byte] =
     val headers = List("jez.h", "jez-json.h", "jez-sql.h").map(name => String(read(s"native/$name"), UTF_8).replaceAll("#include \"jez[a-z-]*\\.h\"\n", "").getBytes(UTF_8))
-    (headers ++ List("characters.c", "rapidhash.c", "decimals.c", "runtime.c", "exact.c", "futures.c", "io.c", "bytes.c", "json.c", "json/tools.c", "deflate.c", "yaml/parser.c", "yaml/convert.c", "yaml/write.c", "yaml/yaml.c", "hocon/parser.c", "hocon/resolver.c", "hocon/write.c", "hocon/hocon.c", "input.c", "csv.c", "math.c", "random.c", "time/clock.c", "tls.c", "net.c", "http/messages.c", "http/two.c", "http/sockets.c", "sql/rows.c").map(read)).reduce(_ ++ _)
+    (headers ++ List("characters.c", "rapidhash.c", "decimals.c", "runtime.c", "exact.c", "futures.c", "io.c", "bytes.c", "json.c", "json/tools.c", "deflate.c", "yaml/parser.c", "yaml/convert.c", "yaml/write.c", "yaml/yaml.c", "hocon/parser.c", "hocon/resolver.c", "hocon/write.c", "hocon/hocon.c", "input.c", "csv.c", "math.c", "random.c", "time/clock.c", "tls.c", "net.c", "http/messages.c", "http/two.c", "http/sockets.c", "sql/rows.c", "sql/others.c").map(read)).reduce(_ ++ _)
 
   /** C's math library, and on older systems with Linux also how a program loads others while it runs. */
   private val libraries: List[String] = if sys.props("os.name").startsWith("Mac") then List("-lm") else List("-lm", "-ldl")

@@ -1,0 +1,10 @@
+// The package 'sqlite': what the commands 'jez sql' run. They compile a program
+// that only calls this.
+
+import jez.sql.*
+
+object SqlTools {
+  fn run(): Result[Unit, Error] = _runTools(Sqlite.open(_sqlite_setting("DATABASE_URL"))?, _sqlite_setting("JEZ_SQL_COMMAND"), _sqlite_setting("JEZ_SQL_DATA"))
+}
+
+private fn _sqlite_setting(name: String): String = _native

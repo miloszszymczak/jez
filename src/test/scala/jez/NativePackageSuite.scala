@@ -76,7 +76,7 @@ class NativePackageSuite extends munit.FunSuite:
     assertEquals(problem("native = yes"), "project.jp:2:10: this needs the version of the native interface, as in 'native = 1'")
     tally(folder, version = 99)
     shop(folder, "fn main(): Unit = ()\n")
-    assert(modules(folder).left.toOption.get.contains("'tally' 1.0.0 needs version 99 of the native interface, and this jez has 1. Use another version of either"))
+    assert(modules(folder).left.toOption.get.contains("'tally' 1.0.0 needs version 99 of the native interface, and this jez has 1 and 2. Use another version of either"))
     tally(folder)
     tally(folder, "other")
     shop(folder, "fn main(): Unit = ()\n", "a { folder = ../tally }, b { folder = ../other }")
@@ -114,8 +114,16 @@ class NativePackageSuite extends munit.FunSuite:
     * could stop to work. Then `NativePackage.versions` needs a new version, and this list the new number.
     */
   test("the native interface") {
-    val file = Path.of("packages/interface-1.txt")
+    val file = Path.of("packages/interface-2.txt")
     // JEZ_UPDATE writes the list again.
     if sys.env.contains("JEZ_UPDATE") then Files.writeString(file, NativeInterface.show()): Unit
     else assertNoDiff(NativeInterface.show(), Files.readString(file))
+  }
+
+  /** Packages that are already published say `native = 1`, and need all of this. */
+  test("version 1 of the native interface") {
+    val known = NativeInterface.all
+    val lines = Files.readString(Path.of("packages/interface-1.txt")).linesIterator.toList
+    val lost = lines.filterNot(line => line.isEmpty || line.startsWith("#") || line.startsWith("compiler: ") || line.contains("JEZ_NATIVE") || known(line))
+    assertEquals(lost, Nil)
   }

@@ -1,0 +1,684 @@
+// The package 'sqlite': databases in a file or in memory. The functions without code are
+// in 'sqlite.c', and SQLite itself is in the folder 'sqlite'.
+//
+// One connection writes, and up to 'connections' others read at the same time. Whoever
+// wants to write waits for a turn here, because SQLite itself would only say that the
+// database is busy. That still happens if another program writes, and then this tries again.
+
+import jez.sql.*
+import jez.time.*
+
+object Sqlite {
+  // Opens the database in a file, which is created if it isn't there. ':memory:' is one
+  // that only this program sees, until nothing refers to it any more. The path can start with
+  // 'sqlite:', as in an address.
+  //
+  // 'timeout' is for each query, and for waiting until others have written. 'connections'
+  // is how many queries can read at once.
+  fn open(path: String, timeout: Duration = 30.seconds, connections: Int = 10, readOnly: Bool = false): Result[Database, SqlError] = {
+    if (connections < 1) _stop("a database needs at least 1 connection, not $connections")
+    vl name = if (path.startsWith("sqlite://")) path.drop(9) else if (path.startsWith("sqlite:")) path.drop(7) else path
+    vl isMemory = name == ":memory:"
+    if (name.isEmpty) Err(SqlError(SqlProblem.Connection, "a database needs a path, or ':memory:'"))
+    else {
+      vl base = _Base(name, isMemory, readOnly, connections)
+      // The first one shows whether the file is right.
+      vl first = base.take(!readOnly, timeout)?
+      base.give(first)
+      Ok(Database(_BaseDriver(base, timeout)))
+    }
+  }
+}
+
+private vl _noTurn = _room[Long](0)
+private vl _isClosed = SqlError(SqlProblem.Connection, "this database is closed")
+private vl _hasInner = SqlError(SqlProblem.Other, "there is a transaction inside of this one, so only that can use the database until it is over")
+private vl _hasEnded = SqlError(SqlProblem.Other, "the transaction has ended, so nothing can use it any more")
+
+// Errors
+
+private fn _problemOf(code: Int): SqlProblem =
+  if (code == 2067 || code == 1555 || code == 2579) SqlProblem.Unique
+  else if (code == 787) SqlProblem.ForeignKey
+  else if (code == 1299) SqlProblem.NotNull
+  else if (code == 275) SqlProblem.Check
+  else if (code == 517) SqlProblem.Conflict
+  else if (code % 256 == 5 || code == 9) SqlProblem.TimedOut
+  else if (code % 256 == 14 || code == 26 || code % 256 == 11 || code % 256 == 10) SqlProblem.Connection
+  else if (code == 1) SqlProblem.Query
+  else SqlProblem.Other
+
+private fn _errorOf(at: Long, query: String, limit: Duration): SqlError = {
+  vl code = _sqlite_code(at)
+  vl place = if (query.isEmpty) -1 else _sqlite_place(at)
+  // SQLite counts bytes.
+  vl rest = if (place < 0) "" else _behind(query, place).split("\n")[0]
+  vl message = _sqlite_message(at)
+  // Such as 'UNIQUE constraint failed: users.name, users.city'
+  vl what = message.split(" constraint failed: ")
+  vl names = if (what.size == 2) what[1].split(", ")[0].split(".") else Vector[String]()
+  vl hasColumn = names.size == 2 && what[0] != "CHECK"
+  vl shown =
+    if (code == 9) "the query took longer than $limit"
+    else if (code % 256 == 5) "another program has the database '${_sqlite_file(at)}' for itself for longer than $limit"
+    else message + (if (rest.isEmpty) "" else ", at: ${rest.take(40)}")
+  SqlError(
+    _problemOf(code), shown, "$code",
+    table = if (hasColumn) names[0] else "",
+    column = if (hasColumn) names[1] else "",
+    constraint = if (what.size == 2 && what[0] == "CHECK") what[1] else ""
+  )
+}
+private fn _behind(text: String, bytes: Int): String = {
+  mt left = bytes
+  mt at = 0
+  while (left > 0 && at < text.size) {
+    left -= text.drop(at).take(1).toBytes.size
+    at += 1
+  }
+  text.drop(at)
+}
+
+// Connections
+
+// Who can use a connection: whoever has it, and then the transactions inside of each other.
+// Only the last one of them can. 'reads' says for each of them whether it only reads.
+class _Turn {
+  mt tokens = _room[Array[Long]](0)
+  mt reads = _room[Bool](0)
+
+  fn start(token: Array[Long], onlyReads: Bool): Unit = {
+    tokens = _room[Array[Long]](0)
+    reads = _room[Bool](0)
+    _push(tokens, token)
+    _push(reads, onlyReads)
+  }
+
+  // What ends the last transaction.
+  fn ending(isRight: Bool): String = {
+    vl last = tokens.size - 1
+    vl start = if (reads[last] && !reads[last - 1]) "pragma query_only = off; " else ""
+    start + (if (last == 1) (if (isRight) "commit" else "rollback") else "${if (isRight) "" else "rollback to jez$last; "}release jez$last")
+  }
+
+  fn leave(): Unit = {
+    vl size = tokens.size - 1
+    vl (oldTokens, oldReads) = (tokens, reads)
+    tokens = _room[Array[Long]](size)
+    reads = _room[Bool](size)
+    for (i : 0 until size) {
+      _push(tokens, _get(oldTokens, i))
+      _push(reads, oldReads[i])
+    }
+  }
+
+  // Why this one can't use the connection now
+  fn problem(at: Long, token: Array[Long]): SqlError+ = {
+    // Nobody waits any more for transactions whose token is gone.
+    while (tokens.size > 1 && _is_alone_at(tokens, tokens.size - 1)) {
+      _sqlite_limit(at, 10L, 0)
+      _sqlite_script(at, ending(false))
+      leave()
+    }
+    mt place = -1
+    for (i : 0 until tokens.size) if (_sqlite_is_same(tokens[i], token)) place = i
+    if (place < 0) Some(_hasEnded) else if (place < tokens.size - 1) Some(_hasInner) else None
+  }
+}
+
+class _Link(vl _handle: _Handle, vl writes: Bool) {
+  vl at = _handle._at
+  vl turn = Shared._create(_Turn())
+}
+
+// The right to use a connection. When nothing has the token any more, for example because a
+// 'Future' was cancelled, the next one gets the connection. 'first' is for the '_Turn'.
+record _Lease(link: _Link, token: Array[Long], first: Array[Long])
+
+class _BaseState {
+  mt links = _room[_Link](0)
+  mt turns = _room[Array[Long]](0)  // for each connection, the token of who has it
+  mt waiting = _room[Array[Long]](0)
+  mt isClosed = false
+}
+
+class _Base(vl path: String, vl isMemory: Bool, vl isReadOnly: Bool, vl most: Int) {
+  vl _state = Shared._create(_BaseState())
+
+  // A connection that nobody else has.
+  fn take(writes: Bool, limit: Duration): Result[_Lease, SqlError] = {
+    vl watch = Stopwatch()
+    vl token = _newSignal()
+    // In memory, there is only one for everything.
+    vl wanted = isMemory || writes && !isReadOnly
+    vl mostOfAll = if (wanted) 1 else most
+    mt result: Result[_Lease, SqlError]+ = None
+    while (result.isEmpty) {
+      vl signal = _newSignal()
+      vl (found, isNew, isClosed) = _state.use { s =>
+        mt place = -1
+        mt count = 0
+        for (i : 0 until s.links.size) if (_get(s.links, i).writes == wanted) {
+          count += 1
+          if (place < 0 && (s.turns[i].size == 0 || _is_alone_at(s.turns, i))) place = i
+        }
+        vl isNew = place < 0 && count < mostOfAll
+        if (place >= 0 && !s.isClosed) s.turns[place] = token
+        if (place < 0 && !isNew) _push(s.waiting, signal)
+        vl link: _Link+ = if (place < 0) None else Some(_get(s.links, place))
+        (link, isNew, s.isClosed)
+      }
+      if (isClosed) result = Some(Err(_isClosed))
+      else if (isNew) result = _opened(wanted, token, limit)
+      else found match {
+        case Some(link) =>
+          result = Some(Ok(_leaseOf(link, token)))
+        case None =>
+          vl left = limit - watch.elapsed
+          if (left <= Duration.zero) result = Some(Err(SqlError(SqlProblem.TimedOut, if (wanted) "others have written to the database for longer than $limit" else "no connection was free within $limit, because transactions and streams have all $most")))
+          // Nobody says it when a token is gone, so this looks again from time to time.
+          else _future_wait(signal, 0L, if (left < 20.milliseconds) left._nanos + 1 else 20000000)
+      }
+    }
+    result.getOrElse(Err(_isClosed))
+  }
+
+  fn _leaseOf(link: _Link, token: Array[Long]): _Lease = {
+    vl first = _newSignal()
+    vl (at, writes) = (link.at, link.writes)
+    vl onlyReads = !writes || isReadOnly
+    link.turn.use { t =>
+      _sqlite_clean(at, writes)
+      t.start(first, onlyReads)
+    }
+    _Lease(link, token, first)
+  }
+
+  // 'None' if somebody else has opened the last one in the meantime.
+  fn _opened(writes: Bool, token: Array[Long], limit: Duration): Result[_Lease, SqlError]+ = {
+    vl link = _Link(_Handle(_sqlite_open(path, if (isReadOnly) 2 else 0)), writes)
+    vl at = link.at
+    if (_sqlite_code(at) != 0) Some(Err(_noDatabase(_sqlite_message(at))))
+    else {
+      // With the log, others can read while one writes. It stays with the file.
+      vl settings = if (isReadOnly || !writes) "pragma query_only = on" else if (isMemory) "" else "pragma journal_mode = wal"
+      vl watch = Stopwatch()
+      _sqlite_limit(at, limit._seconds, limit._nanos)
+      mt isRight = _sqlite_script(at, "$settings; select count(*) from sqlite_schema")
+      while (!isRight && _sqlite_code(at) % 256 == 5 && watch.elapsed < limit) {
+        sleep(5.milliseconds)
+        isRight = _sqlite_script(at, "$settings; select count(*) from sqlite_schema")
+      }
+      if (!isRight) Some(Err(_noDatabase(_sqlite_message(at))))
+      else {
+        vl mostOfAll = if (writes) 1 else most
+        vl isKept = _state.use { s =>
+          mt count = 0
+          for (one : s.links) if (one.writes == writes) count += 1
+          vl fits = count < mostOfAll && !s.isClosed
+          if (fits) {
+            _push(s.links, link)
+            _push(s.turns, token)
+          }
+          fits
+        }
+        if (isKept) Some(Ok(_leaseOf(link, token))) else None
+      }
+    }
+  }
+
+  fn _noDatabase(reason: String): SqlError = SqlError(SqlProblem.Connection, "can't open the database '$path': $reason")
+
+  fn give(lease: _Lease): Unit = {
+    vl token = lease.token
+    vl (at, writes) = (lease.link.at, lease.link.writes)
+    lease.link.turn.use { t =>
+      _sqlite_clean(at, writes)
+      t.start(_newSignal(), true)
+    }
+    _state.use { s =>
+      for (i : 0 until s.turns.size) if (_sqlite_is_same(s.turns[i], token)) s.turns[i] = _noTurn
+      // Whoever waits for the other kind of connection waits again.
+      for (one : s.waiting) _future_finish(one)
+      s.waiting = _room[Array[Long]](0)
+    }
+  }
+
+  // Those that somebody has end with what they do.
+  fn close(): Unit = _state.use { s =>
+    s.isClosed = true
+    s.links = _room[_Link](0)
+    s.turns = _room[Array[Long]](0)
+    for (one : s.waiting) _future_finish(one)
+    s.waiting = _room[Array[Long]](0)
+  }
+}
+
+// Queries. Each of these functions does all of its work in a 'use' of the connection, and gives
+// 'None' if another program is writing. Then nothing has happened, and it can start again.
+
+private fn _again[R](limit: Duration, work: () => Result[R, SqlError]+): Result[R, SqlError] = {
+  vl watch = Stopwatch()
+  mt result = work()
+  mt pause = 1
+  while (result.isEmpty && watch.elapsed < limit) {
+    sleep(pause.milliseconds)
+    if (pause < 50) pause *= 2
+    result = work()
+  }
+  result.getOrElse(Err(SqlError(SqlProblem.TimedOut, "another program has the database for itself for longer than $limit", "5")))
+}
+
+private fn _bind(statement: Long, place: Int, value: _Value): Unit = value match {
+  case Empty               => _sqlite_bind_null(statement, place)
+  case Whole(x)            => _sqlite_bind_whole(statement, place, x)
+  case Real(x)             => _sqlite_bind_real(statement, place, x)
+  case Flag(x)             => _sqlite_bind_whole(statement, place, if (x) 1L else 0L)
+  case Words(x)            => _sqlite_bind_text(statement, place, x)
+  case Raw(x)              => _sqlite_bind_bytes(statement, place, x._toArray)
+  case Many(x)             => _sqlite_bind_text(statement, place, _listText(x))
+  case Literal(kind, text) => if (kind == 120) _sqlite_bind_exact(statement, place, text) else _sqlite_bind_text(statement, place, _sql_plain(kind, text))
+}
+
+// A query with its values, ready for the first row.
+private fn _prepared(at: Long, query: Sql, limit: Duration): Result[Long, SqlError] = {
+  vl statement = _sqlite_prepare(at, query._text)
+  if (statement == 0L) Err(_errorOf(at, _sql_shown(query._text), limit))
+  else {
+    vl count = _sqlite_values(statement)
+    vl values = query._values
+    if (count != values.size) {
+      _sqlite_release(at, statement)
+      Err(SqlError(SqlProblem.WrongType, "the query needs ${if (count == 1) "1 value" else "$count values"}, but has ${values.size}. Only '\$' in a text of the program makes them"))
+    } else {
+      for (i : 0 until count) _bind(statement, i + 1, _get(values, i))
+      Ok(statement)
+    }
+  }
+}
+
+private fn _namesOf(statement: Long): Array[String] = {
+  mt names = _room[String](0)
+  for (i : 0 until _sqlite_columns(statement)) _push(names, _sqlite_name(statement, i))
+  names
+}
+
+// Rows of a query, as many as 'most' if that isn't 0. The status is 1 if there are more.
+private fn _rowsFrom(at: Long, statement: Long, fit: _Fit, most: Int, limit: Duration): Result[(_Rows, Int), SqlError]+ = {
+  mt pieces = _room[_SqlPiece](0)
+  mt status = 1
+  mt left = if (most == 0) 2147483647 else most
+  while (status == 1 && left > 0) {
+    vl step = if (most == 0) 2147483647 else left
+    _pg_start()
+    status = _sqlite_rows(statement, fit.columns, fit.kinds, step)
+    vl bytes = _finished()
+    if (status >= 0) {
+      if (bytes.size > 0) _push(pieces, _SqlPiece(bytes, 0, bytes.size))
+      // With a limit, one call is enough unless the rows are large.
+      if (most > 0) left -= _sqlite_count(bytes)
+    }
+  }
+  if (status >= 0) Some(Ok((_Rows(pieces, fit.choice), status)))
+  else if (status == -1) (if (pieces.size == 0 && _isBusy(at)) None else Some(Err(_errorOf(at, "", limit))))
+  else Some(Err(_misfit(fit, -2 - status, _sqlite_found(statement, _get(fit.columns, -2 - status)))))
+}
+
+// Does something with a connection, if the one with this token can.
+private fn _onTurn[R](link: _Link, token: Array[Long], limit: Duration, work: Long => Result[R, SqlError]+): Result[R, SqlError] = {
+  vl at = link.at
+  _again(limit, () => link.turn.use { t => t.problem(at, token) match {
+    case Some(e) => Some(Err(e))
+    case None =>
+      _sqlite_limit(at, limit._seconds, limit._nanos)
+      work(at)
+  } })
+}
+
+private fn _isBusy(at: Long): Bool = _sqlite_code(at) % 256 == 5 && _sqlite_code(at) != 517
+
+private fn _queryOn(link: _Link, token: Array[Long], given_: Sql, fields: String, most: Int, limit: Duration): Result[_Rows, SqlError] = {
+  vl query = _withLists(given_)
+  _onTurn(link, token, limit, at => _prepared(at, query, limit) match {
+    case Err(e) => Some(Err(e))
+    case Ok(statement) =>
+      vl result: Result[_Rows, SqlError]+ = _fitted(_namesOf(statement), fields) match {
+        case Err(e) => Some(Err(e))
+        // What writes has to go on until its end, or not all of it happens.
+        case Ok(fit) => _rowsFrom(at, statement, fit, if (_sqlite_reads(statement)) most else 0, limit).map(r => r.map(found => found[0]))
+      }
+      _sqlite_release(at, statement)
+      result
+  })
+}
+
+private fn _runOn(link: _Link, token: Array[Long], given_: Sql, limit: Duration): Result[Long, SqlError] = {
+  vl query = _withLists(given_)
+  _onTurn(link, token, limit, at => _prepared(at, query, limit) match {
+    case Err(e) => Some(Err(e))
+    case Ok(statement) =>
+      vl before = _sqlite_total(at)
+      vl result: Result[Long, SqlError]+ =
+        if (_sqlite_step(statement)) Some(Ok(if (_sqlite_total(at) == before) 0L else _sqlite_changed(at)))
+        else if (_isBusy(at)) None
+        else Some(Err(_errorOf(at, "", limit)))
+      _sqlite_release(at, statement)
+      result
+  })
+}
+
+private fn _scriptOn(link: _Link, token: Array[Long], text: String, limit: Duration): Result[Unit, SqlError] =
+  _onTurn(link, token, limit, at => if (_sqlite_script(at, text)) Some(Ok(())) else if (_isBusy(at)) None else Some(Err(_errorOf(at, "", limit))))
+
+// Begins a transaction in a lease or in another transaction, and gives its token.
+private fn _beginOn(link: _Link, token: Array[Long], limit: Duration, onlyReads: Bool): Result[Array[Long], SqlError] = {
+  vl at = link.at
+  vl next = _newSignal()
+  _again(limit, () => link.turn.use { t => t.problem(at, token) match {
+    case Some(e) => Some(Err(e))
+    case None =>
+      _sqlite_limit(at, limit._seconds, limit._nanos)
+      vl last = t.tokens.size
+      vl wasReading = t.reads[last - 1]
+      // Whoever is going to write says so at once. Otherwise two could wait for each other.
+      vl start = if (last > 1) "savepoint jez$last" else if (onlyReads || wasReading) "begin" else "begin immediate"
+      if (_sqlite_script(at, if (onlyReads && !wasReading) "$start; pragma query_only = on" else start)) {
+        _push(t.tokens, next)
+        _push(t.reads, onlyReads || wasReading)
+        Some(Ok(()))
+      } else if (_isBusy(at)) None
+      else Some(Err(_errorOf(at, "", limit)))
+  } })?
+  Ok(next)
+}
+
+// Whatever goes wrong at the end of a transaction, it is over then.
+private fn _endOn(link: _Link, token: Array[Long], limit: Duration, isRight: Bool): Result[Unit, SqlError] = {
+  vl at = link.at
+  vl result: Result[Unit, SqlError] = _again(limit, () => link.turn.use { t => t.problem(at, token) match {
+    case Some(e) => Some(Err(e))
+    case None =>
+      _sqlite_limit(at, limit._seconds, limit._nanos)
+      if (_sqlite_script(at, t.ending(isRight))) {
+        t.leave()
+        Some(Ok(()))
+      } else if (isRight && _isBusy(at)) None
+      else {
+        vl error = _errorOf(at, "", limit)
+        _sqlite_limit(at, 10L, 0)
+        _sqlite_script(at, t.ending(false))
+        t.leave()
+        Some(Err(error))
+      }
+  } })
+  result
+}
+
+private fn _checkOn(link: _Link, query: Sql, fields: String, values: Vector[String], limit: Duration): Result[Unit, SqlError] = {
+  vl at = link.at
+  link.turn.use { t =>
+    vl statement = _sqlite_prepare(at, query._text)
+    if (statement == 0L) Err(_errorOf(at, query._text, limit))
+    else {
+      vl count = _sqlite_values(statement)
+      vl result: Result[Unit, SqlError] =
+        if (count != values.size) Err(SqlError(SqlProblem.WrongType, "the query needs $count values, but has ${values.size}"))
+        else if (fields.isEmpty) Ok(())
+        else _fitted(_namesOf(statement), fields).map(f => ())
+      _sqlite_release(at, statement)
+      result
+    }
+  }
+}
+
+// Whether the query only reads. A mistake in it shows later.
+private fn _onlyReads(link: _Link, query: Sql): Bool = {
+  vl at = link.at
+  link.turn.use { t =>
+    vl statement = _sqlite_prepare(at, query._text)
+    if (statement == 0L) true
+    else {
+      vl reads = _sqlite_reads(statement)
+      _sqlite_release(at, statement)
+      reads
+    }
+  }
+}
+
+private fn _noMessages[T](): Result[T, SqlError] = Err(_isMissing("messages"))
+
+class _BaseDriver(vl _base: _Base, vl _limit: Duration) extends _Driver {
+  fn _dialect: Int = 1
+
+  fn _on[R](writes: Bool, work: (_Link, Array[Long]) => Result[R, SqlError]): Result[R, SqlError] = {
+    vl lease = _base.take(writes, _limit)?
+    vl result = work(lease.link, lease.first)
+    _base.give(lease)
+    result
+  }
+
+  fn _query(query: Sql, fields: String, most: Int): Result[_Rows, SqlError] = {
+    // Queries such as 'insert ... returning' need the other connection.
+    vl first = _on(false, (link, token) => if (_base.isMemory || _base.isReadOnly || _onlyReads(link, _withLists(query))) _queryOn(link, token, query, fields, most, _limit).map(r => Some(r)) else Ok(None))?
+    first match {
+      case Some(rows) => Ok(rows)
+      case None       => _on(true, (link, token) => _queryOn(link, token, query, fields, most, _limit))
+    }
+  }
+  fn _run(query: Sql): Result[Long, SqlError] = _on(true, (link, token) => _runOn(link, token, query, _limit))
+  fn _script(text: String): Result[Unit, SqlError] = {
+    vl inside = _begin(0, false)?
+    inside._script(text) match {
+      case Ok(_) => inside._commit()
+      case Err(e) =>
+        inside._undo()
+        Err(e)
+    }
+  }
+
+  fn _withSession(work: Database => Result[Bool, Error]): Result[Bool, Error] = {
+    vl lease = _base.take(true, _limit)?
+    vl result = work(Database(_LeaseDriver(_base, lease, lease.first, _limit, true)))
+    _base.give(lease)
+    result
+  }
+
+  // All transactions of SQLite are as if they ran one after the other, so every level is right.
+  fn _begin(level: Int, readOnly: Bool): Result[_Driver, SqlError] = {
+    vl lease = _base.take(!readOnly, _limit)?
+    _beginOn(lease.link, lease.first, _limit, readOnly) match {
+      case Ok(token) => Ok(_LeaseDriver(_base, lease, token, _limit, true))
+      case Err(e) =>
+        _base.give(lease)
+        Err(e)
+    }
+  }
+
+  fn _commit(): Result[Unit, SqlError] = Ok(())
+  fn _undo(): Unit = ()
+
+  fn _cursor(query: Sql, fields: String, count: Int): Result[_Cursor, SqlError] =
+    // A stream would keep everybody else from a database in memory.
+    if (_base.isMemory) _query(query, fields, 0).map(rows => _ReadyCursor(rows))
+    else {
+      vl lease = _base.take(false, _limit)?
+      _openCursor(_LeaseDriver(_base, lease, lease.first, _limit, true), query, fields, count, true)
+    }
+
+  fn _insertAll(start: String, width: Int, next: () => Result[Array[_Value]+, Error]): Result[Long, Error] = {
+    vl inside = _begin(0, false)?
+    inside._insertAll(start, width, next) match {
+      case Ok(count) =>
+        inside._commit()?
+        Ok(count)
+      case Err(e) =>
+        inside._undo()
+        Err(e)
+    }
+  }
+
+  fn _copy(command: String, next: () => Result[Array[Byte]+, Error]): Result[Long, Error] = Err(_isMissing("'copy'"))
+  fn _listen(channels: Vector[String]): Result[_Notices, SqlError] = _noMessages()
+  fn _check(query: Sql, fields: String, values: Vector[String]): Result[Unit, SqlError] = _on(false, (link, token) => _checkOn(link, query, fields, values, _limit))
+  fn _within(limit: Duration): _Driver = _BaseDriver(_base, limit)
+  fn _close(): Unit = _base.close()
+}
+
+// A transaction, or a connection without one. The connection goes back with the end if '_isOuter'.
+class _LeaseDriver(vl _base: _Base, vl _lease: _Lease, vl _token: Array[Long], vl _limit: Duration, vl _isOuter: Bool) extends _Driver {
+  fn _dialect: Int = 1
+
+  fn _query(query: Sql, fields: String, most: Int): Result[_Rows, SqlError] = _queryOn(_lease.link, _token, query, fields, most, _limit)
+  fn _run(query: Sql): Result[Long, SqlError] = _runOn(_lease.link, _token, query, _limit)
+  // An error in the middle takes back what came before it.
+  fn _script(text: String): Result[Unit, SqlError] =
+    if (_sqlite_is_same(_token, _lease.first)) _scriptOn(_lease.link, _token, text, _limit)
+    else {
+      vl token = _beginOn(_lease.link, _token, _limit, false)?
+      vl result = _scriptOn(_lease.link, token, text, _limit)
+      vl ended = _endOn(_lease.link, token, _limit, result.isOk)
+      if (result.isOk) ended else result
+    }
+
+  fn _withSession(work: Database => Result[Bool, Error]): Result[Bool, Error] =
+    Err(SqlError(SqlProblem.Other, "a migration outside a transaction needs a database, not a transaction"))
+
+  fn _begin(level: Int, readOnly: Bool): Result[_Driver, SqlError] =
+    Ok(_LeaseDriver(_base, _lease, _beginOn(_lease.link, _token, _limit, readOnly)?, _limit, false))
+
+  fn _commit(): Result[Unit, SqlError] = _end(true)
+  fn _undo(): Unit = _end(false)
+  fn _end(isRight: Bool): Result[Unit, SqlError] = {
+    vl result = _endOn(_lease.link, _token, _limit, isRight)
+    if (_isOuter) _base.give(_lease)
+    result
+  }
+
+  fn _cursor(query: Sql, fields: String, count: Int): Result[_Cursor, SqlError] = _openCursor(this, query, fields, count, false)
+
+  fn _insertAll(start: String, width: Int, next: () => Result[Array[_Value]+, Error]): Result[Long, Error] = {
+    vl text = "$start(${(0 until width).toVector.map(i => "\u0001").join(", ")})"
+    vl link = _lease.link
+    vl at = link.at
+    vl limit = _limit
+    vl token = _token
+    mt done = 0L
+    mt isOver = false
+    while (!isOver) next()? match {
+      case None => isOver = true
+      case Some(values) =>
+        link.turn.use { t => t.problem(at, token) match {
+          case Some(e) => Err(e)
+          case None =>
+            _sqlite_limit(at, limit._seconds, limit._nanos)
+            vl statement = _sqlite_prepare(at, text)
+            if (statement == 0L) Err(_errorOf(at, "", limit))
+            else {
+              mt isRight = true
+              mt i = 0
+              while (i < values.size && isRight) {
+                for (k : 0 until width) _bind(statement, k + 1, _get(values, i + k))
+                isRight = _sqlite_step(statement)
+                i += width
+              }
+              vl result: Result[Unit, SqlError] = if (isRight) Ok(()) else Err(_errorOf(at, "", limit))
+              _sqlite_release(at, statement)
+              result
+            }
+        } }?
+        done += (values.size / width).toLong
+    }
+    Ok(done)
+  }
+
+  fn _copy(command: String, next: () => Result[Array[Byte]+, Error]): Result[Long, Error] = Err(_isMissing("'copy'"))
+  fn _listen(channels: Vector[String]): Result[_Notices, SqlError] = _noMessages()
+  fn _check(query: Sql, fields: String, values: Vector[String]): Result[Unit, SqlError] = _checkOn(_lease.link, query, fields, values, _limit)
+  fn _within(limit: Duration): _Driver = _LeaseDriver(_base, _lease, _token, limit, _isOuter)
+  fn _close(): Unit = _stop("a transaction can't close its database")
+}
+
+// Rows that are all here already
+class _ReadyCursor(vl rows: _Rows) extends _Cursor {
+  mt isOver = false
+  fn _next(): Result[_Rows+, SqlError] = if (isOver) Ok(None) else {
+    isOver = true
+    Ok(Some(rows))
+  }
+}
+
+private fn _openCursor(driver: _LeaseDriver, given_: Sql, fields: String, count: Int, isAlone: Bool): Result[_Cursor, SqlError] = {
+  vl query = _withLists(given_)
+  vl limit = driver._limit
+  vl opened: Result[(Long, _Fit), SqlError] = _onTurn(driver._lease.link, driver._token, limit, at => _prepared(at, query, limit) match {
+    case Err(e) => Some(Err(e))
+    case Ok(statement) => _fitted(_namesOf(statement), fields) match {
+      case Ok(fit) => Some(Ok((statement, fit)))
+      case Err(e) =>
+        _sqlite_release(at, statement)
+        Some(Err(e))
+    }
+  })
+  opened match {
+    case Ok((statement, fit)) => Ok(_StepCursor(driver, statement, fit, count, isAlone))
+    case Err(e) =>
+      if (isAlone) driver._base.give(driver._lease)
+      Err(e)
+  }
+}
+
+class _StepCursor(vl driver: _LeaseDriver, vl statement: Long, vl fit: _Fit, vl count: Int, vl isAlone: Bool) extends _Cursor {
+  mt isOver = false
+
+  fn _next(): Result[_Rows+, SqlError] =
+    if (isOver) Ok(None)
+    else {
+      vl limit = driver._limit
+      vl (which, chosen, most) = (statement, fit, count)
+      // The statement is only there as long as the token is right.
+      vl result = _onTurn(driver._lease.link, driver._token, limit, at => {
+        vl found = _rowsFrom(at, which, chosen, most, limit)
+        vl isLast = found match {
+          case Some(Ok((_, status))) => status == 0
+          case Some(Err(_))          => true
+          case None                  => false
+        }
+        if (isLast) _sqlite_release(at, which)
+        found
+      })
+      isOver = result match {
+        case Ok((_, status)) => status == 0
+        case Err(_)          => true
+      }
+      if (isOver && isAlone) driver._base.give(driver._lease)
+      result.map(found => Some(found[0]))
+    }
+}
+
+private fn _sqlite_open(path: String, mode: Int): Long = _native
+private fn _sqlite_code(at: Long): Int = _native
+private fn _sqlite_message(at: Long): String = _native
+private fn _sqlite_file(at: Long): String = _native
+private fn _sqlite_place(at: Long): Int = _native
+private fn _sqlite_limit(at: Long, seconds: Long, nanoseconds: Int): Unit = _native
+private fn _sqlite_prepare(at: Long, query: String): Long = _native
+private fn _sqlite_release(at: Long, statement: Long): Unit = _native
+private fn _sqlite_clean(at: Long, writes: Bool): Unit = _native
+private fn _sqlite_reads(statement: Long): Bool = _native
+private fn _sqlite_values(statement: Long): Int = _native
+private fn _sqlite_columns(statement: Long): Int = _native
+private fn _sqlite_name(statement: Long, column: Int): String = _native
+private fn _sqlite_bind_null(statement: Long, place: Int): Unit = _native
+private fn _sqlite_bind_whole(statement: Long, place: Int, value: Long): Unit = _native
+private fn _sqlite_bind_real(statement: Long, place: Int, value: Double): Unit = _native
+private fn _sqlite_bind_text(statement: Long, place: Int, value: String): Unit = _native
+private fn _sqlite_bind_bytes(statement: Long, place: Int, value: Array[Byte]): Unit = _native
+private fn _sqlite_bind_exact(statement: Long, place: Int, value: String): Unit = _native
+private fn _sqlite_rows(statement: Long, columns: Array[Int], kinds: Array[Int], most: Int): Int = _native
+private fn _sqlite_count(rows: Array[Byte]): Int = _native
+private fn _sqlite_found(statement: Long, column: Int): String = _native
+private fn _sqlite_step(statement: Long): Bool = _native
+private fn _sqlite_changed(at: Long): Long = _native
+private fn _sqlite_total(at: Long): Long = _native
+private fn _sqlite_script(at: Long, text: String): Bool = _native
+private fn _sqlite_is_same(a: Array[Long], b: Array[Long]): Bool = _native

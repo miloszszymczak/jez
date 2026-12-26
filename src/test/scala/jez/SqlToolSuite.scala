@@ -1,12 +1,11 @@
 package jez
 
-import java.io.ByteArrayOutputStream
-import java.nio.file.{Files, Path}
+import java.nio.file.Files
 
 import jez.lower.BuildMode
 
 /** The commands `jez sql migrate` and `jez sql check`. */
-class SqlToolSuite extends Databases:
+class SqlToolSuite extends Databases, DatabaseCommands:
 
   private val source =
     """import jez.sql.*
@@ -35,23 +34,6 @@ class SqlToolSuite extends Databases:
       |  db.from[Lost].all()
       |}
       |""".stripMargin
-
-  private val project = FunFixture[Path](setup = _ => Files.createTempDirectory("jez-sql"), teardown = folder => delete(folder.toFile))
-  private def delete(file: java.io.File): Unit =
-    Option(file.listFiles).foreach(_.foreach(delete))
-    file.delete(): Unit
-
-  private def write(folder: Path, name: String, text: String): Unit =
-    Files.createDirectories(folder.resolve(name).getParent)
-    Files.writeString(folder.resolve(name), text): Unit
-
-  /** What a command prints. */
-  private def shown(folder: Path)(command: (Project, Modules) => Int): (Int, String) =
-    val out = ByteArrayOutputStream()
-    val project = Project.read(folder).fold(fail(_), identity)
-    val modules = Dependencies(project, GitCache(folder.resolve("cache"), true), "", false).modules().fold(fail(_), identity)
-    val status = Console.withOut(out)(Console.withErr(out)(command(project, modules)))
-    (status, out.toString("UTF-8").trim.replace(folder.toString + "/", "").replace(folder.toRealPath().toString + "/", ""))
 
   project.test("migrations and checks") { folder =>
     assume(sys.env.get("DATABASE_URL").isEmpty, "DATABASE_URL would win over the project")

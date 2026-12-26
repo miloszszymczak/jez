@@ -212,6 +212,9 @@ final class DataType(
 
   /** Whether an object of this stands for a socket of the system, which has to be closed when it is freed. */
   def isSocket: Boolean = isLibrary && name == "_Socket"
+
+  /** Whether an object of this stands for something in C that knows how to end itself. */
+  def isHandle: Boolean = isLibrary && name == "_Handle"
   def isRecord: Boolean = kind == DataKind.Record
   def isEnum: Boolean = kind == DataKind.Enum
   def isClass: Boolean = kind == DataKind.Class

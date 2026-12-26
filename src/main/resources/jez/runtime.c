@@ -1138,3 +1138,8 @@ void jez_view_split(const Text *text, int32_t start, int32_t end, const Text *se
     *next++ = (uint64_t)found << 32 | (uint32_t)start;
   *next = (uint64_t)end << 32 | (uint32_t)start;
 }
+
+// Ends what a `_Handle` stands for.
+void jez_handle_drop(int64_t at) {
+  if (at != 0) ((Handle *)(intptr_t)at)->end((void *)(intptr_t)at);
+}

@@ -49,18 +49,13 @@ final class Modules(project: Project, packages: Map[String, Modules.Module]):
             case None if module.isEmpty && project.native.isDefined && path.head == project.name => start(module) ++ path.tail
             case None => (if module.isEmpty then Nil else List(module)) ++ path
 
-  /** The native packages that the project itself can import, by the names that it gives them. */
-  private def natives: Map[String, List[String]] =
-    packages("").names.map((alias, name) => alias -> packages(name)).collect { case (alias, Modules.Module(source, _, Some(own))) =>
-      alias -> Library.add(NativePackage.in(own, source, Packages.read))
-    }
-
   /** The packages that the project itself can import: the folders of their files, by the names that it gives them. */
   def imported: Map[String, Path] = packages("").names.map((alias, name) => alias -> packages(name).source)
 
-  /** For a program that imports the tools behind `jez sql` from the package `driver`, if the project has a driver. */
-  def driver: Option[Packages] =
-    natives.toList.sortBy(_._1).map(_._2).find(path => Library.standard.definitions(path).exists(_.contains("SqlTools"))).map { found =>
+  /** For a program that imports the tools behind `jez sql` from the package `driver`, if the project has the native package with this name. */
+  def driver(name: String): Option[Packages] =
+    packages("").names.values.map(packages).find(_.native.contains(name)).map { module =>
+      val found = Library.add(NativePackage.in(name, module.source, Packages.read))
       new Packages:
         def files(path: List[String]): List[(String, String)] = Nil
         override def pathFor(from: List[String], path: List[String]): List[String] = if path.head == "driver" then found ++ path.tail else path

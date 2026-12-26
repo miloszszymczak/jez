@@ -18,11 +18,12 @@ object DatabaseTools:
   private def run(project: Project, modules: Modules, command: String, data: Path): Either[String, (Int, List[String])] =
     sys.env.get("DATABASE_URL").filter(_.nonEmpty).orElse(project.database) match
       case None => Left(s"'jez sql' needs the address of a database, in the variable DATABASE_URL or as 'sql.database = \"postgres://...\"' in ${Project.fileName}")
-      case Some(_) if modules.driver.isEmpty => Left("'jez sql' needs the driver of the database. Add it to the project with 'jez add postgres'")
-      case Some(address) =>
+      case Some(address) => driverFor(address).flatMap { name =>
+        modules.driver(name).toRight(s"'jez sql' needs the driver of the database. Add it to the project with 'jez add $name'")
+      }.flatMap { driver =>
         val executable = Files.createTempFile("jez-sql", "")
         try
-          Compiler().compile("sql.jez", program, BuildMode.Release, executable, modules.driver.get).map { _ =>
+          Compiler().compile("sql.jez", program, BuildMode.Release, executable, driver).map { _ =>
             val builder = ProcessBuilder(executable.toString).directory(project.folder.toFile).redirectError(ProcessBuilder.Redirect.INHERIT)
             builder.environment.put("DATABASE_URL", address)
             builder.environment.put("JEZ_SQL_COMMAND", command)
@@ -33,6 +34,14 @@ object DatabaseTools:
             (process.waitFor(), lines)
           }
         finally Files.deleteIfExists(executable): Unit
+      }
+
+  /** The package for an address. An error doesn't show the address, because it can have a password. */
+  private def driverFor(address: String): Either[String, String] = address.takeWhile(_ != ':') match
+    case "postgres" | "postgresql" => Right("postgres")
+    case "mysql" | "mariadb"       => Right("mysql")
+    case "sqlite"                  => Right("sqlite")
+    case _                         => Left("the address of the database has to start with 'postgres://', 'mysql://' or 'sqlite:'")
 
   def migrate(project: Project, modules: Modules): Int =
     val folder = project.migrations.getOrElse(project.folder.resolve("migrations"))

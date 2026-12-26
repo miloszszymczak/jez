@@ -30,20 +30,21 @@ trait _Runnable[T] {
   fn _query: Query[T]
 
   // The query as a text, for example to look at it.
-  fn sql: Sql = _selected(_query._parts, _namesIn(_sqlFields[T]()), -1L)
+  fn sql: Sql = _written(_query._driver, _plain)
+  fn _plain: Sql = _selected(_query._parts, _namesIn(_sqlFields[T]()), -1L)
 
   fn all(): Result[Vector[T], SqlError] = _rowsOf[T](_query._driver._query(sql, _sqlFields[T](), 0)?)
 
   // The first row, or 'None' if there is none.
   fn first(): Result[T+, SqlError] = {
-    vl text = _selected(_query._parts, _namesIn(_sqlFields[T]()), 1L)
+    vl text = _written(_query._driver, _selected(_query._parts, _namesIn(_sqlFields[T]()), 1L))
     vl rows = _rowsOf[T](_query._driver._query(text, _sqlFields[T](), 1)?)?
     Ok(if (rows.size == 0) None else Some(rows[0]))
   }
 
   // The only row. It is an error if there is none, or more than one.
   fn one(): Result[T, SqlError] = {
-    vl text = _selected(_query._parts, _namesIn(_sqlFields[T]()), 2L)
+    vl text = _written(_query._driver, _selected(_query._parts, _namesIn(_sqlFields[T]()), 2L))
     _onlyRow(_rowsOf[T](_query._driver._query(text, _sqlFields[T](), 2)?)?)
   }
 
@@ -58,13 +59,13 @@ trait _Runnable[T] {
   fn count(): Result[Long, SqlError] = {
     vl parts = _query._parts
     vl isPlain = !parts.isGrouped && !parts.isDistinct && parts.skip == 0L && parts.most < 0L
-    vl text = if (isPlain) _whole("select count(*) from ", parts, false) else Sql.raw("select count(*) from (") + sql + Sql.raw(") t1")
-    _onlyRow(_rowsOf[Long](_query._driver._query(text, _sqlFields[Long](), 2)?)?)
+    vl text = if (isPlain) _whole("select count(*) from ", parts, false) else Sql.raw("select count(*) from (") + _plain + Sql.raw(") t1")
+    _onlyRow(_rowsOf[Long](_query._driver._query(_written(_query._driver, text), _sqlFields[Long](), 2)?)?)
   }
 
   fn exists(): Result[Bool, SqlError] = {
     vl text = Sql.raw("select exists(") + _selected(_query._parts, _namesIn(_sqlFields[T]()), 1L) + Sql.raw(")")
-    _onlyRow(_rowsOf[Bool](_query._driver._query(text, _sqlFields[Bool](), 2)?)?)
+    _onlyRow(_rowsOf[Bool](_query._driver._query(_written(_query._driver, text), _sqlFields[Bool](), 2)?)?)
   }
 }
 
@@ -79,7 +80,7 @@ class Table[T](vl _rows: Query[T]) extends _Runnable[T] {
   // Deletes these rows, and gives back how many there were.
   fn delete(): Result[Long, SqlError] = {
     vl parts = _rows._parts
-    _rows._driver._run(_whole("delete from ", parts, false))
+    _rows._driver._run(_written(_rows._driver, _whole("delete from ", parts, false)))
   }
 }
 
@@ -89,8 +90,7 @@ class QueryGroups[K, T](vl _rows: Query[T], vl _keys: Array[Sql])
 class Into[T](vl _driver: _Driver) {
   // Adds a row, and gives it back with everything that the database has put into it.
   fn insert[R: _SqlRow](row: R): Result[T, SqlError] = {
-    vl text = _insertion(_sqlTable[T](), _sqlFields[R](), _sqlValues[R](row), 1) + _returned(_sqlFields[T]())
-    _onlyRow(_rowsOf[T](_driver._query(text, _sqlFields[T](), 2)?)?)
+    _onlyRow(_rowsOf[T](_driver._insertAndRead(_sqlTable[T](), _sqlFields[R](), _sqlFields[T](), _sqlValues[R](row), 1)?)?)
   }
 
   // Adds all of the rows, or none.
@@ -125,7 +125,7 @@ class Into[T](vl _driver: _Driver) {
   }
 }
 
-private fn _least(a: Int, b: Int): Int = if (a < b) a else b
+fn _least(a: Int, b: Int): Int = if (a < b) a else b
 private fn _atLeastOne(a: Int): Int = if (a < 1) 1 else a
 
 private fn _insertPart[T, R](driver: _Driver, rows: Array[R], start: Int, end: Int): Result[Vector[T], SqlError] = {
@@ -133,8 +133,7 @@ private fn _insertPart[T, R](driver: _Driver, rows: Array[R], start: Int, end: I
   else {
     mt values = _room[_Value](0)
     for (i : start until end) for (value : _sqlValues[R](_get(rows, i))) _push(values, value)
-    vl text = _insertion(_sqlTable[T](), _sqlFields[R](), values, end - start) + _returned(_sqlFields[T]())
-    _rowsOf[T](driver._query(text, _sqlFields[T](), 0)?)
+    _rowsOf[T](driver._insertAndRead(_sqlTable[T](), _sqlFields[R](), _sqlFields[T](), values, end - start)?)
   }
 }
 
@@ -144,7 +143,7 @@ fn _insertion(table: String, fields: String, values: Array[_Value], rows: Int): 
   vl all = if (rows == 1) one else (0 until rows).toVector.map(i => one).join(", ")
   Sql("insert into $table (${names.map(n => _quotedName(n)).join(", ")}) values $all", values)
 }
-private fn _returned(fields: String): Sql = Sql.raw(" returning ${_namesIn(fields).map(n => _quotedName(n)).join(", ")}")
+fn _returned(fields: String): Sql = Sql.raw(" returning ${_namesIn(fields).map(n => _quotedName(n)).join(", ")}")
 
 // The names of the columns, from the lines that the compiler makes. A value without a
 // name has none.
@@ -359,7 +358,7 @@ fn _updated[T](query: Query[T], names: Array[String], values: Array[Sql]): Resul
     _push(parts, Sql.raw(" where "))
     _push(parts, p.conditions)
   }
-  query._driver._run(_sqlOf(parts))
+  query._driver._run(_written(query._driver, _sqlOf(parts)))
 }
 
 // Whether a column has an optional value of the program. 'null = null' isn't true.

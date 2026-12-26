@@ -434,7 +434,8 @@ private final class SqlQueries(bodies: Bodies, datasets: Datasets, errors: Error
           case ArithmeticOp.Add                => "+"
           case ArithmeticOp.Subtract           => "-"
           case ArithmeticOp.Multiply           => "*"
-          case ArithmeticOp.Divide             => "/"
+          // The second space tells other databases that whole numbers are divided.
+          case ArithmeticOp.Divide             => if left.tpe.holdsWhole then "/ " else "/"
           case ArithmeticOp.Remainder          => "%"
           case ArithmeticOp.And                => "&"
           case ArithmeticOp.Or                 => "|"

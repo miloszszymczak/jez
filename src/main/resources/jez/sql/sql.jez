@@ -157,7 +157,18 @@ trait _Driver {
   fn _check(query: Sql, fields: String, values: Vector[String]): Result[Unit, SqlError]
   fn _within(limit: Duration): _Driver
   fn _close(): Unit
+
+  // How queries from code are written: 0 as PostgreSQL has them, 1 for SQLite and 2 for MySQL.
+  fn _dialect: Int = 0
+  // Adds rows instead of '_copy' in the other dialects. 'start' is the query up to 'values', each
+  // row has 'width' values, and 'next' gives those of some rows one after the other, until 'None'.
+  fn _insertAll(start: String, width: Int, next: () => Result[Array[_Value]+, Error]): Result[Long, Error] = Err(_isMissing("this way to add rows"))
+  // Adds rows, and gives back what is in the columns of 'fields' then.
+  fn _insertAndRead(table: String, given_: String, fields: String, values: Array[_Value], rows: Int): Result[_Rows, SqlError] =
+    _query(_insertion(table, given_, values, rows) + _returned(fields), fields, if (rows == 1) 2 else 0)
 }
+
+fn _isMissing(what: String): SqlError = SqlError(SqlProblem.Other, "this database has no $what")
 
 trait _Cursor {
   // 'None' after the last rows.
@@ -249,7 +260,8 @@ class Database(vl _driver: _Driver) {
   fn copyStreamInto[T: _SqlRow](table: String, rows: Stream[T]): Result[Long, Error] = {
     vl next = rows._start()
     vl isOver = _Cell(false)
-    _driver._copy(_copyText(table.split(".").map(n => _quotedName(n)).join("."), _sqlFields[T]()), () => {
+    vl name = table.split(".").map(n => _quotedName(n)).join(".")
+    fn some(): Result[Array[T]+, Error] = {
       mt part = _room[T](256)
       mt error: Error+ = None
       while (part.size < 256 && !isOver._value) next() match {
@@ -260,15 +272,17 @@ class Database(vl _driver: _Driver) {
       }
       error match {
         case Some(e) => Err(e)
-        case None => Ok(if (part.size == 0) None else {
-          _pg_start()
-          vl place = _pg_message(100)
-          for (row : part) _writeRow[T](row)
-          _pg_end(place)
-          Some(_finished())
-        })
+        case None    => Ok(if (part.size == 0) None else Some(part))
       }
-    })
+    }
+    if (_driver._dialect != 0) _insertRows[T](_driver, name, some)
+    else _driver._copy(_copyText(name, _sqlFields[T]()), () => some().map(found => found.map(part => {
+      _pg_start()
+      vl place = _pg_message(100)
+      for (row : part) _writeRow[T](row)
+      _pg_end(place)
+      _finished()
+    })))
   }
 
   // Runs all files such as '001_users.sql' in a folder that haven't run on this database
@@ -277,7 +291,7 @@ class Database(vl _driver: _Driver) {
   fn migrate(folder: String = "migrations"): Result[Vector[String], Error] = _migrate(this, folder)
 
   // Tells all who listen to a channel. In a transaction, they hear it when that counts.
-  fn notify(channel: String, text: String = ""): Result[Unit, SqlError] = {
+  fn notify(channel: String, text: String = ""): Result[Unit, SqlError] = if (_driver._dialect != 0) Err(_isMissing("messages")) else {
     mt values = _room[_Value](2)
     _push(values, _Value.Words(channel))
     _push(values, _Value.Words(text))
@@ -315,7 +329,12 @@ private fn _asSqlError(error: Error): SqlError = error match {
 private fn _copyAll[T](driver: _Driver, table: String, rows: _Items[T]): Result[Long, SqlError] = {
   vl all = rows._array
   vl at = _Cell(0)
-  driver._copy(_copyText(table, _sqlFields[T]()), () => {
+  if (driver._dialect != 0) _insertRows[T](driver, table, () => {
+    vl start = at._value
+    at._value = _least(start + 256, all.size)
+    Ok(if (start == all.size) None else Some(_part(all, start, at._value)))
+  }).mapErr(e => _asSqlError(e))
+  else driver._copy(_copyText(table, _sqlFields[T]()), () => {
     vl start = at._value
     Ok(if (start == all.size) None else {
       _pg_start()
@@ -328,6 +347,22 @@ private fn _copyAll[T](driver: _Driver, table: String, rows: _Items[T]): Result[
       Some(_finished())
     })
   }).mapErr(e => _asSqlError(e))
+}
+
+private fn _part[T](all: Array[T], start: Int, end: Int): Array[T] = {
+  mt part = _room[T](end - start)
+  for (i : start until end) _push(part, _get(all, i))
+  part
+}
+
+private fn _insertRows[T](driver: _Driver, table: String, next: () => Result[Array[T]+, Error]): Result[Long, Error] = {
+  vl names = _namesIn(_sqlFields[T]())
+  vl columns = if (names[0].isEmpty) "" else " (${names.map(n => _quotedName(n)).join(", ")})"
+  driver._insertAll("insert into $table$columns values ", names.size, () => next().map(found => found.map(rows => {
+    mt values = _room[_Value](rows.size * names.size)
+    for (row : rows) for (value : _sqlValues[T](row)) _push(values, value)
+    values
+  })))
 }
 
 fn _streamRows[T](driver: _Driver, query: Sql, rows: Int): Stream[T] = Stream(() => {
@@ -507,6 +542,134 @@ fn _copyValue(value: _Value): Unit = value match {
     _putItems(items)
     _pg_put_field(_pg_text())
 }
+
+// For databases other than PostgreSQL
+
+// Queries from code are written for PostgreSQL, and this is how another database gets them.
+fn _written(driver: _Driver, query: Sql): Sql = if (driver._dialect == 0) query else Sql(_sql_translated(query._text, driver._dialect), query._values)
+
+// Puts the elements of a list in place of it, where the text has it in parentheses behind 'in'.
+fn _withLists(query: Sql): Sql = {
+  mt hasLists = false
+  for (value : query._values) value match {
+    case Many(_) => hasLists = true
+    case _       => ()
+  }
+  if (!hasLists) query
+  else {
+    vl texts = query._text.split("\u0001")
+    mt text = texts[0]
+    mt values = _room[_Value](query._values.size)
+    for (i : 0 until query._values.size) {
+      vl value = _get(query._values, i)
+      value match {
+        case Many(items) if _sql_is_list(texts[i], texts[i + 1]) =>
+          text = text + (if (items.size == 0) "select 1 from (select 1) t where 1 = 0" else (0 until items.size).toVector.map(n => "\u0001").join(", "))
+          for (item : items) _push(values, item)
+        case _ =>
+          text = text + "\u0001"
+          _push(values, value)
+      }
+      text = text + texts[i + 1]
+    }
+    Sql(text, values)
+  }
+}
+
+// A list as JSON
+fn _listText(items: Array[_Value]): String = {
+  _pg_start()
+  _putList(items)
+  _pg_text()
+}
+private fn _putList(items: Array[_Value]): Unit = {
+  _pg_put_byte(91)
+  for (i : 0 until items.size) {
+    if (i > 0) _pg_put_byte(44)
+    _get(items, i) match {
+      case Empty               => _pg_put_text("null")
+      case Whole(x)            => _pg_put_number(x)
+      case Real(x)             => _pg_put_text("$x")
+      case Flag(x)             => _pg_put_text(if (x) "true" else "false")
+      case Words(x)            => _sql_put_quoted(x)
+      case Raw(x)              => _sql_put_quoted(x.toHex)
+      case Literal(kind, text) => if (kind == 120 || kind == 106) _pg_put_text(text) else _sql_put_quoted(_sql_plain(kind, text))
+      case Many(inside)        => _putList(inside)
+    }
+  }
+  _pg_put_byte(93)
+}
+
+// Which columns are for the fields of a type, or -1. 'kinds' has the character of each field,
+// and 256 more for a list.
+record _Fit(columns: Array[Int], kinds: Array[Int], choice: _Choice)
+
+fn _fitted(names: Array[String], fields: String): Result[_Fit, SqlError] = {
+  mt columns = _room[Int](0)
+  mt kinds = _room[Int](0)
+  mt types = _room[Int](0)
+  mt found = _room[String](0)
+  mt places = _room[Int](0)
+  mt isUsed = Array.fill(names.size, false)
+  mt problem = ""
+  mt byOrder = true
+  vl lines = if (fields.isEmpty) Vector[String]() else fields.split("\n")
+  for (line : lines if problem.isEmpty) {
+    vl parts = line.split(" ")
+    vl name = parts[3]
+    if (name.nonEmpty) byOrder = false
+    mt at = -1
+    for (i : 0 until names.size) if (at < 0 && !isUsed[i] && (name.isEmpty || names[i] == name)) at = i
+    if (at < 0 && !parts[1].contains("d"))
+      problem = if (name.isEmpty) "the query gives ${_countOf(names.size, "column")}, but the type in the program needs more"
+      else "the query gives no column '$name', only ${names.join(", ")}"
+    if (at < 0) _push(places, -1)
+    else {
+      isUsed[at] = true
+      vl isList = parts[1].contains("a")
+      vl kind = _get(parts[0].toBytes._toArray, 0).toInt
+      _push(places, columns.size)
+      _push(columns, at)
+      _push(kinds, kind + (if (isList) 256 else 0))
+      _push(types, _sql_type_for(kind, isList))
+      _push(found, names[at])
+    }
+  }
+  if (problem.isEmpty && byOrder && lines.nonEmpty && lines.size < names.size) problem = "the query gives ${_countOf(names.size, "column")}, but the type in the program has room for ${lines.size}"
+  if (problem.nonEmpty) Err(SqlError(SqlProblem.WrongType, problem))
+  else Ok(_Fit(columns, kinds, _Choice(places, types, found, _room[Int](0))))
+}
+private fn _countOf(count: Int, what: String): String = if (count == 1) "1 $what" else "$count ${what}s"
+
+// A value that '_fitted' has a column for, but that has another type.
+fn _misfit(fit: _Fit, index: Int, found: String): SqlError = {
+  vl name = _get(fit.choice.names, index)
+  vl kind = _get(fit.kinds, index)
+  SqlError(SqlProblem.WrongType, "the column '$name' has $found, which can't be ${if (kind >= 256) "a list with " else ""}${_kindName(kind % 256, kind >= 256)}", column = name)
+}
+private fn _kindName(kind: Int, isMany: Bool): String = {
+  vl (one, many) =
+    if (kind == 119) ("a whole number of this size", "whole numbers")
+    else if (kind == 114 || kind == 102) ("a number", "numbers")
+    else if (kind == 120) ("a Decimal", "Decimals")
+    else if (kind == 98) ("a Bool", "Bools")
+    else if (kind == 121) ("Bytes", "Bytes")
+    else if (kind == 100) ("a Date", "Dates")
+    else if (kind == 116) ("a Time", "Times")
+    else if (kind == 117) ("a DateTime", "DateTimes")
+    else if (kind == 122) ("an Instant", "Instants")
+    else if (kind == 112) ("a Duration or a Period", "Durations or Periods")
+    else if (kind == 106) ("JSON", "JSON")
+    else ("a text", "texts")
+  if (isMany) many else one
+}
+
+fn _sql_translated(text: String, dialect: Int): String = _native
+fn _sql_is_list(before: String, after: String): Bool = _native
+fn _sql_put_quoted(text: String): Unit = _native
+// The text of a 'Literal' as other databases take it.
+fn _sql_plain(kind: Int, text: String): String = _native
+fn _sql_type_for(kind: Int, isList: Bool): Int = _native
 
 fn _pg_start(): Unit = _native
 fn _pg_place(): Int = _native

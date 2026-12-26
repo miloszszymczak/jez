@@ -1,0 +1,1313 @@
+// The package 'mysql': connections to MySQL from version 8.0 on and to MariaDB from 10.5 on.
+// The functions without code are in 'mysql.c'.
+//
+// The protocol has one question and one answer at a time. So each query has a connection
+// for itself, and a transaction keeps one until its end. Whoever asks also reads the
+// answer. If nobody waits for that any more, for example because a 'Future' was cancelled,
+// another one that looks after the connection ends it, and tells the server to stop.
+
+import jez.net.*
+import jez.sql.*
+import jez.time.*
+
+private vl _mostPlans = 200
+
+object Mysql {
+  // The address is like 'mysql://user:password@host:3306/database'. '%40' stands for a
+  // '@' in a password. Without '?sslmode=disable' the connection uses TLS, and the
+  // server needs a certificate that the system or 'trust' knows. Only on this computer,
+  // it does without unless the address says '?sslmode=require'.
+  //
+  // 'timeout' is for connecting and for each query. 'connections' is how many there can
+  // be at once. They are opened when they are needed.
+  fn open(address: String, timeout: Duration = 30.seconds, connections: Int = 10, trust: Trust+ = None): Result[Database, SqlError] = {
+    if (connections < 1) _stop("a database needs at least 1 connection, not $connections")
+    vl server = _readAddress(address, trust)?
+    vl pool = _Pool(server, connections)
+    // The first one shows whether the address is right.
+    pool.give(pool.take(timeout)?)
+    Ok(Database(_PoolDriver(pool, timeout)))
+  }
+}
+
+// Where the server is, and who asks it
+
+record _Server(host: String, port: Int, user: String, password: String, database: String, isSecure: Bool, isHere: Bool, trust: Trust+) {
+  fn place: String = "the database '$database' at ${Address(host, port)}"
+}
+
+private fn _addressError(reason: String): SqlError = SqlError(SqlProblem.Connection, "this is not an address like 'mysql://user:password@host/database': $reason")
+
+// Doesn't show the address in an error, because it can have a password.
+private fn _readAddress(address: String, trust: Trust+): Result[_Server, SqlError] = {
+  vl rest = if (address.startsWith("mysql://")) address.drop(8) else if (address.startsWith("mariadb://")) address.drop(10) else ""
+  if (rest.isEmpty) Err(_addressError("it has to start with 'mysql://'"))
+  else {
+    vl (start, options) = _cut(rest, "?")
+    vl (login, path) = _cut(start, "/")
+    // A password can have a '@' that isn't written as '%40'.
+    vl parts = login.split("@")
+    vl (user, password) = _cut(if (parts.size > 1) parts.take(parts.size - 1).join("@") else "", ":")
+    vl place = parts[parts.size - 1]
+    vl (host, port) = if (place.startsWith("[")) {
+      vl (inside, behind) = _cut(place.drop(1), "]")
+      (inside, behind.drop(1))
+    } else _cut(place, ":")
+    mt mode = ""
+    mt problem = ""
+    if (!options.isEmpty) for (option : options.split("&")) {
+      vl (name, value) = _cut(option, "=")
+      if (name == "sslmode") {
+        mode = value
+        if (value == "prefer" || value == "allow") problem = "'sslmode=$value' would go on without TLS if somebody on the way asks for that. Use 'require' or 'disable'"
+        else if (!"disable require verify-ca verify-full".split(" ").contains(value)) problem = "there is no 'sslmode=$value'"
+      } else problem = "there is no option '$name'. jez knows 'sslmode'"
+    }
+    if (path.isEmpty) problem = "it has no database"
+    if (user.isEmpty) problem = "it has no user"
+    if (host.isEmpty) problem = "it has no host"
+    vl isHere = host == "localhost" || host == "::1" || host.startsWith("127.")
+    (if (port.isEmpty) Some(3306) else port.toInt) match {
+      case Some(n) if n > 0 && n < 65536 && problem.isEmpty =>
+        Ok(_Server(_mysql_decoded(host), n, _mysql_decoded(user), _mysql_decoded(password), _mysql_decoded(path), if (mode.isEmpty) !isHere else mode != "disable", isHere, trust))
+      case _ => Err(_addressError(if (problem.isEmpty) "'$port' is not a port" else problem))
+    }
+  }
+}
+
+private fn _cut(text: String, by: String): (String, String) = text.indexOf(by) match {
+  case Some(at) => (text.take(at), text.drop(at + by.size))
+  case None     => (text, "")
+}
+
+// Errors
+
+private fn _fromNet(error: NetError, server: _Server): SqlError =
+  SqlError(if (error.problem == NetProblem.TimedOut) SqlProblem.TimedOut else SqlProblem.Connection, "no connection to ${server.place}: ${error.message}")
+private fn _strange(server: _Server): SqlError = SqlError(SqlProblem.Connection, "no connection to ${server.place}: what answers there is not MySQL")
+private fn _refusedBy(server: _Server, reason: String): SqlError = SqlError(SqlProblem.Refused, "no connection to ${server.place}: $reason")
+
+private vl _ended = SqlError(SqlProblem.Connection, "the server has ended the connection")
+private vl _isClosed = SqlError(SqlProblem.Connection, "this database is closed")
+private vl _hasEnded = SqlError(SqlProblem.Other, "the transaction has ended, so nothing can use it any more")
+private vl _hasInner = SqlError(SqlProblem.Other, "there is a transaction inside of this one, so only that can use the database until it is over")
+private vl _undone = SqlError(SqlProblem.Conflict, "nothing of the transaction has happened, because the server ended it for the sake of another one", "1213")
+private fn _tooLate(limit: Duration): SqlError = SqlError(SqlProblem.TimedOut, "the query took longer than $limit")
+
+private fn _problemOf(code: Int): SqlProblem =
+  if (code == 1062 || code == 1586 || code == 1022) SqlProblem.Unique
+  else if (code == 1451 || code == 1452 || code == 1216 || code == 1217) SqlProblem.ForeignKey
+  else if (code == 1048 || code == 1364) SqlProblem.NotNull
+  else if (code == 3819 || code == 4025) SqlProblem.Check
+  else if (code == 1205 || code == 1213 || code == 1020 || code == 3572) SqlProblem.Conflict
+  else if (code == 1044 || code == 1045 || code == 1698) SqlProblem.Refused
+  else if (code == 3024 || code == 1969) SqlProblem.TimedOut
+  else if (code == 1317) SqlProblem.Cancelled
+  else if (code == 1040 || code == 1053 || code == 1129 || code == 1130 || code == 1203 || code == 1226 || code == 1927 || code == 4031) SqlProblem.Connection
+  else if (code == 1049 || code == 1052 || code == 1054 || code == 1064 || code == 1109 || code == 1136 || code == 1142 || code == 1146 || code == 1149 || code == 1166 || code == 1222 || code == 1305 || code == 1318) SqlProblem.Query
+  else SqlProblem.Other
+
+// The error in the packet whose content goes from 'from' to 'to'. MySQL only says in the text
+// which table, column or constraint it is about.
+private fn _errorAt(bytes: Array[Byte], from: Int, to: Int): SqlError = {
+  vl code = _mysql_number(bytes, from + 1, 2).toInt
+  vl isMarked = from + 3 < to && bytes[from + 3].toInt == 35
+  vl text = _mysql_text(bytes, if (isMarked) from + 9 else from + 3, to)
+  vl message = if (code == 1064) "syntax error near ${_cut(text, "to use near ")[1]}" else text
+  mt table = ""
+  mt column = ""
+  mt constraint = ""
+  if (code == 1062) {
+    vl key = _cut(text, "for key '")[1].split("'")[0]
+    vl (first, rest) = _cut(key, ".")
+    if (rest.isEmpty) constraint = first
+    else {
+      table = first
+      constraint = rest
+    }
+  } else if (code == 1451 || code == 1452 || code == 4025) {
+    // Names are in the quotes that this connection uses, as in '"shop"."users", CONSTRAINT "users_city"'.
+    vl quoted = text.replace("`", "\"")
+    table = _cut(_cut(quoted, "\".\"")[1], "\"")[0]
+    constraint = _cut(_cut(quoted, "CONSTRAINT \"")[1], "\"")[0]
+  } else if (code == 1048) column = _cut(_cut(text, "Column '")[1], "'")[0]
+  else if (code == 1364) column = _cut(_cut(text, "Field '")[1], "'")[0]
+  else if (code == 3819) constraint = _cut(_cut(text, "constraint '")[1], "'")[0]
+  SqlError(_problemOf(code), message, "$code", table = table, column = column, constraint = constraint)
+}
+
+// Packets
+
+private fn _begun(): Unit = {
+  _pg_start()
+  _mysql_put_number(0L, 4)
+}
+private fn _done(number: Int): Array[Byte] = {
+  vl bytes = _finished()
+  vl size = _mysql_frame(bytes, number)
+  if (size == 0) bytes
+  else {
+    vl longer = _fullBytes(size)
+    _mysql_split(bytes, longer)
+    longer
+  }
+}
+
+// A command with a text: 3 for a query, 22 to prepare one.
+private fn _command(kind: Int, text: String): Array[Byte] = {
+  _begun()
+  _mysql_put_number(kind.toLong, 1)
+  _mysql_put_query(text)
+  _done(0)
+}
+private fn _aboutPlan(kind: Int, number: Long): Array[Byte] = {
+  _begun()
+  _mysql_put_number(kind.toLong, 1)
+  _mysql_put_number(number, 4)
+  _done(0)
+}
+private fn _fetching(number: Long, count: Int): Array[Byte] = {
+  _begun()
+  _mysql_put_number(28L, 1)
+  _mysql_put_number(number, 4)
+  _mysql_put_number(count.toLong, 4)
+  _done(0)
+}
+
+private fn _executing(number: Long, values: Array[_Value], hasCursor: Bool): Array[Byte] = {
+  _begun()
+  _mysql_put_number(23L, 1)
+  _mysql_put_number(number, 4)
+  _mysql_put_number(if (hasCursor) 1L else 0L, 1)
+  _mysql_put_number(1L, 4)
+  if (values.size > 0) {
+    // Which values are null, with 8 of them in a byte
+    mt i = 0
+    while (i < values.size) {
+      mt bits = 0L
+      mt bit = 1L
+      for (k : i until _least(i + 8, values.size)) {
+        if (_get(values, k)._kind == 0) bits += bit
+        bit *= 2L
+      }
+      _mysql_put_number(bits, 1)
+      i += 8
+    }
+    _mysql_put_number(1L, 1)
+    for (value : values) _mysql_put_number(_typeOf(value), 2)
+    for (value : values) value match {
+      case Empty               => ()
+      case Whole(x)            => _mysql_put_number(x, 8)
+      case Real(x)             => _mysql_put_real(x)
+      case Flag(x)             => _mysql_put_number(if (x) 1L else 0L, 1)
+      case Words(x)            => _mysql_put_sized(x)
+      case Raw(x)              => _mysql_put_sized_bytes(x._toArray)
+      case Many(x)             => _mysql_put_sized(_listText(x))
+      case Literal(kind, text) => _mysql_put_sized(if (kind == 112) _mysql_length(_sql_plain(kind, text)) else _sql_plain(kind, text))
+    }
+  }
+  _done(0)
+}
+
+private fn _typeOf(value: _Value): Long = value match {
+  case Empty            => 6L
+  case Whole(_)         => 8L
+  case Real(_)          => 5L
+  case Flag(_)          => 1L
+  case Raw(_)           => 252L
+  case Literal(kind, _) => if (kind == 120) 246L else 253L
+  case _                => 253L
+}
+
+// Reading answers
+
+// What goes to the server and comes back for one question. Only one 'Future' has it.
+class _Reader(vl server: _Server, vl connection: Connection, vl limit: Duration) {
+  vl watch = Stopwatch()
+  mt bytes = _fullBytes(8192)
+  mt at = 0            // of the next packet
+  mt end = 0
+  mt keep = -1         // From here on, the bytes have to stay, if it isn't -1.
+  mt isBroken = false  // Nothing can use the connection after such an error.
+
+  fn broken[T](error: SqlError): Result[T, SqlError] = {
+    isBroken = true
+    Err(error)
+  }
+
+  fn write(message: Array[Byte]): Result[Unit, SqlError] = {
+    vl id = connection._socket._id
+    connection.within(limit)._written(message.size, from => _net_write(id, message, from)) match {
+      case Ok(_)  => Ok(())
+      case Err(e) => broken(_fromNet(e, server))
+    }
+  }
+
+  fn more(): Result[Unit, SqlError] = {
+    vl from = if (keep >= 0) keep else at
+    if (from == end) {
+      at = 0
+      end = 0
+      if (keep >= 0) keep = 0
+    } else {
+      vl needed = at - from + _mysql_needs(bytes, at, end)
+      if (bytes.size - end < 2048 || from + needed > bytes.size) {
+        vl usual = if (bytes.size < 1048576) bytes.size * 4 else bytes.size
+        vl larger = _fullBytes(if (needed + 8192 > usual) needed + 8192 else usual)
+        _bytes_copy(bytes, from, end, larger, 0)
+        bytes = larger
+        at -= from
+        end -= from
+        if (keep >= 0) keep = 0
+      }
+    }
+    mt result: Result[Unit, SqlError]+ = None
+    while (result.isEmpty) {
+      vl count = _net_read_into(connection._socket._id, bytes, end)
+      if (count > 0) {
+        end += count
+        result = Some(Ok(()))
+      } else if (count == 0) result = Some(broken(_ended))
+      else if (count == -1) {
+        vl left = limit - watch.elapsed
+        connection._socket._wait(false, left) match {
+          case Some(e) => result = Some(broken(if (e.problem == NetProblem.TimedOut) _tooLate(limit) else _fromNet(e, server)))
+          case None    => ()
+        }
+      } else result = Some(broken(_fromNet(_netError(count), server)))
+    }
+    result.getOrElse(Err(_ended))
+  }
+
+  // Where the content of the next packet starts and ends
+  fn packet(): Result[(Int, Int), SqlError] = {
+    mt found = _mysql_packet(bytes, at, end)
+    while (found == 0L) {
+      more()?
+      found = _mysql_packet(bytes, at, end)
+    }
+    vl start = at + 4
+    at += (found % 4294967296L).toInt
+    Ok((start, start + (found >> 32).toInt))
+  }
+
+  fn kindAt(from: Int): Int = _mysql_number(bytes, from, 1).toInt
+}
+
+// How the server has prepared a query: its number, how many values it needs, and its columns.
+// The numbers in 'types' are from '_mysql_column'.
+record _Plan(number: Long, count: Int, names: Array[String], types: Array[Int])
+
+// Where the values of the rows are. 'told' is what the server has said about the columns.
+record _Shape(told: Array[Byte], fit: _Fit, types: Array[Int])
+
+// 'status' has the bits 1 for being in a transaction, 8 for more results, 64 for a cursor, and 128 for its end.
+record _Outcome(rows: _Rows, changed: Long, last: Long, status: Int)
+
+private fn _noFit(): _Fit = _Fit(_room[Int](0), _room[Int](0), _Choice(_room[Int](0), _room[Int](0), _room[String](0), _room[Int](0)))
+private fn _noRows(): _Rows = _Rows(_room[_SqlPiece](0), _noFit().choice)
+
+// Reads the columns of a prepared query, and the packet behind them.
+private fn _columnsFrom(reader: _Reader, count: Int): Result[(Array[String], Array[Int]), SqlError] = {
+  mt names = _room[String](count)
+  mt types = _room[Int](count)
+  for (_ : 0 until count) {
+    vl (from, to) = reader.packet()?
+    _push(names, _mysql_column_name(reader.bytes, from, to))
+    _push(types, _mysql_column(reader.bytes, from, to))
+  }
+  if (count > 0) _endFrom(reader)?
+  Ok((names, types))
+}
+private fn _endFrom(reader: _Reader): Result[Int, SqlError] = {
+  vl (from, _) = reader.packet()?
+  if (reader.kindAt(from) != 254) reader.broken(_strange(reader.server)) else Ok(_mysql_number(reader.bytes, from + 3, 2).toInt)
+}
+
+private fn _planFrom(reader: _Reader, text: String): Result[_Plan, SqlError] = {
+  reader.write(_command(22, text))?
+  vl (from, to) = reader.packet()?
+  vl kind = reader.kindAt(from)
+  if (kind == 255) Err(_errorAt(reader.bytes, from, to))
+  else if (kind != 0) reader.broken(_strange(reader.server))
+  else {
+    vl number = _mysql_number(reader.bytes, from + 1, 4)
+    vl columns = _mysql_number(reader.bytes, from + 5, 2).toInt
+    vl count = _mysql_number(reader.bytes, from + 7, 2).toInt
+    _columnsFrom(reader, count)?
+    vl (names, types) = _columnsFrom(reader, columns)?
+    Ok(_Plan(number, count, names, types))
+  }
+}
+
+// Reads rows until the end of them. Those that somebody wants, at most 'most', become '_Rows'.
+private fn _rowsFrom(reader: _Reader, shape: _Shape, isBinary: Bool, most: Int): Result[(_Rows, Int), SqlError] = {
+  mt pieces = _room[_SqlPiece](0)
+  mt state = Array.fill(4, 0)
+  mt problem: SqlError+ = None
+  state[1] = most
+  vl fit = shape.fit
+  mt isOver = false
+  while (!isOver) {
+    _pg_start()
+    reader.at = _mysql_rows(reader.bytes, reader.at, reader.end, shape.types, fit.columns, fit.kinds, isBinary, state)
+    vl found = _finished()
+    if (found.size > 0) _push(pieces, _SqlPiece(found, 0, found.size))
+    vl reason = state[0]
+    if (reason == 0) reader.more()?
+    else if (reason == 3) {
+      // The rest has to be read too.
+      problem = Some(_misfit(fit, state[2], _mysql_found(reader.bytes, state[3], shape.types, _get(fit.columns, state[2]), isBinary)))
+      state[1] = 0
+    } else if (reason == 4) reader.broken[Unit](_strange(reader.server))?
+    else isOver = true
+  }
+  vl (from, to) = reader.packet()?
+  if (state[0] == 2) Err(_errorAt(reader.bytes, from, to))
+  else problem match {
+    case Some(e) => Err(e)
+    case None    => Ok((_Rows(pieces, fit.choice), _mysql_number(reader.bytes, from + 3, 2).toInt))
+  }
+}
+
+// Reads one result. 'fields' are None if nobody wants its rows.
+private fn _resultFrom(reader: _Reader, fields: String+, known: _Shape+, most: Int, isBinary: Bool): Result[(_Outcome, _Shape+), SqlError] = {
+  vl (from, to) = reader.packet()?
+  vl kind = reader.kindAt(from)
+  if (kind == 255) Err(_errorAt(reader.bytes, from, to))
+  // The server wants a file from this computer, which nobody has allowed.
+  else if (kind == 251) reader.broken(_strange(reader.server))
+  else if (kind == 0) {
+    vl second = _mysql_after(reader.bytes, from + 1)
+    vl outcome = _Outcome(_noRows(), _mysql_size(reader.bytes, from + 1), _mysql_size(reader.bytes, second), _mysql_number(reader.bytes, _mysql_after(reader.bytes, second), 2).toInt)
+    fields match {
+      // There are no columns, so this gives the right error unless nobody wants any.
+      case Some(all) if all.nonEmpty => _fitted(_room[String](0), all).map(f => (outcome, None))
+      case _                         => Ok((outcome, None))
+    }
+  } else {
+    vl count = _mysql_size(reader.bytes, from).toInt
+    reader.keep = reader.at
+    for (_ : 0 until count) reader.packet()?
+    vl told = _fullBytes(reader.at - reader.keep)
+    _mysql_copy(reader.bytes, reader.keep, told)
+    reader.keep = -1
+    vl status = _endFrom(reader)?
+    vl isKnown = known match {
+      case Some(shape) => _mysql_has(shape.told, told)
+      case None        => false
+    }
+    mt problem: SqlError+ = None
+    vl shape = if (isKnown) known.getOrElse(_Shape(told, _noFit(), _room[Int](0))) else {
+      mt names = _room[String](count)
+      mt types = _room[Int](count)
+      mt at = 0
+      while (at < told.size) {
+        vl size = _mysql_number(told, at, 3).toInt
+        _push(names, _mysql_column_name(told, at + 4, at + 4 + size))
+        _push(types, _mysql_column(told, at + 4, at + 4 + size))
+        at += 4 + size
+      }
+      fields match {
+        case Some(all) => _fitted(names, all) match {
+          case Ok(fit) => _Shape(told, fit, types)
+          case Err(e) =>
+            problem = Some(e)
+            _Shape(told, _noFit(), types)
+        }
+        case None => _Shape(told, _noFit(), types)
+      }
+    }
+    // With a cursor, the rows only come when this side asks for them.
+    if (status / 64 % 2 == 1) problem match {
+      case Some(e) => Err(e)
+      case None    => Ok((_Outcome(_noRows(), 0L, 0L, status), Some(shape)))
+    }
+    else {
+      vl (rows, last) = _rowsFrom(reader, shape, isBinary, if (problem.nonEmpty || fields.isEmpty) 0 else if (most == 0) 2147483647 else most)?
+      problem match {
+        case Some(e) => Err(e)
+        case None    => Ok((_Outcome(rows, 0L, 0L, last), Some(shape)))
+      }
+    }
+  }
+}
+
+// The first result, after which there can be others, such as those of a procedure or a script.
+private fn _allFrom(reader: _Reader, fields: String+, known: _Shape+, most: Int, isBinary: Bool): Result[(_Outcome, _Shape+), SqlError] = {
+  vl first = _resultFrom(reader, fields, known, most, isBinary)?
+  mt status = first[0].status
+  while (status / 8 % 2 == 1) status = _resultFrom(reader, None, None, 0, isBinary)?[0].status
+  Ok(first)
+}
+
+// Connections
+
+// What all who use a connection know about it. Nobody waits while using it.
+class _LineState {
+  // What a transaction has to show, if one has the connection. Behind it are those inside
+  // of each other, which are savepoints. Only the last one can use the connection.
+  mt tokens = _room[Array[Long]](0)
+  mt busy = _room[Array[Long]](0)  // who asks now, if anybody does
+  mt waiting = _room[Array[Long]](0)
+  mt problem: SqlError+ = None
+  mt isUndone = false
+  mt lastUse = Stopwatch()
+
+  mt plans = MtMap[String, _Plan]()
+  mt order = _room[String](0)
+  mt shapes = MtMap(_newTable[(Long, String), _Shape](0))
+  mt cursors = _room[Long](0)
+
+  fn wake(): Unit = {
+    for (one : waiting) _future_finish(one)
+    waiting = _room[Array[Long]](0)
+  }
+  fn fail(error: SqlError): Unit = {
+    if (problem.isEmpty) problem = Some(error)
+    wake()
+  }
+  fn placeOf(token: Array[Long]): Int = {
+    mt place = tokens.size - 1
+    while (place >= 0 && !_mysql_is_same(_get(tokens, place), token)) place -= 1
+    place
+  }
+  fn shorten(size: Int): Unit = {
+    vl old = tokens
+    tokens = _room[Array[Long]](size)
+    for (i : 0 until size) _push(tokens, _get(old, i))
+  }
+}
+
+// 'free' has the signals of those that wait until a connection has nothing to do.
+class _Line(vl server: _Server, vl connection: Connection, vl thread: Long, vl free: Shared[_Waiting]) {
+  vl _state = Shared._create(_LineState())
+
+  // Takes the connection for one user, if nobody else has it.
+  fn _take(token: Array[Long]): Bool = {
+    vl id = connection._socket._id
+    _state.use { s =>
+      vl isFree = s.problem.isEmpty && s.tokens.size == 0 && s.busy.size == 0
+      // Nothing can arrive now, unless the server has ended the connection. After a long
+      // time, it could also be dead without a sign, for example behind a firewall.
+      vl isGood = isFree && s.lastUse.elapsed < 10.minutes && _net_read_into(id, _fullBytes(64), 0) == -1
+      if (isGood) {
+        _push(s.tokens, token)
+        s.isUndone = false
+      } else if (isFree) s.fail(_ended)
+      isGood
+    }
+  }
+  fn _isOver: Bool = _state.use { s => s.problem.nonEmpty }
+
+  // Asks something, for whoever has the token.
+  fn _ask[R](token: Array[Long], limit: Duration, work: _Reader => Result[R, SqlError]): Result[R, SqlError] = {
+    vl reader = _Reader(server, connection, limit)
+    vl own = _newSignal()
+    _enter(token, own, limit)?
+    vl result = work(reader)
+    // The server ends the connection after these errors.
+    vl isBroken = reader.isBroken || (result match {
+      case Err(e) => e.code == "1317" || e.code == "1927" || e.code == "1053" || e.code == "4031"
+      case _      => false
+    })
+    vl isUndone = result match {
+      case Err(e) => e.code == "1213" || e.code == "1020"
+      case _      => false
+    }
+    _state.use { s =>
+      // 'own' has to live until here, because the one that looks after the connection ends it otherwise.
+      if (s.busy.size > 0 && _mysql_is_same(s.busy[0], own)) s.busy = _room[Array[Long]](0)
+      s.lastUse = Stopwatch()
+      // The server has undone the whole transaction, and would go on without one.
+      if (isUndone) s.isUndone = true
+      s.wake()
+    }
+    if (isBroken) result match {
+      case Err(e) => _break(e)
+      case Ok(_)  => ()
+    }
+    result
+  }
+
+  // Waits until nobody else asks.
+  fn _enter(token: Array[Long], own: Array[Long], limit: Duration): Result[Unit, SqlError] = {
+    vl watch = Stopwatch()
+    mt problem: SqlError+ = None
+    mt isIn = false
+    while (!isIn && problem.isEmpty) {
+      vl signal = _newSignal()
+      vl (refusal, waits, stale) = _state.use { s =>
+        vl place = s.placeOf(token)
+        mt from = s.tokens.size
+        while (from > place + 1 && _is_alone_at(s.tokens, from - 1)) from -= 1
+        vl refusal: SqlError+ = if (s.problem.nonEmpty) s.problem else if (place < 0) Some(_hasEnded) else if (from > place + 1) Some(_hasInner) else if (s.isUndone) Some(_undone) else None
+        vl waits = refusal.isEmpty && s.busy.size > 0
+        if (waits) _push(s.waiting, signal) else if (refusal.isEmpty) _push(s.busy, own)
+        (refusal, waits, if (from < s.tokens.size) from else 0)
+      }
+      if (refusal.nonEmpty) problem = refusal
+      else if (waits) {
+        vl left = limit - watch.elapsed
+        if (left <= Duration.zero || _future_wait(signal, left._seconds, left._nanos) == 0) problem = Some(_tooLate(limit))
+      } else {
+        isIn = true
+        // Nothing refers any more to a transaction inside of this one, because its 'Future' was cancelled.
+        if (stale > 0) {
+          vl reader = _Reader(server, connection, 10.seconds)
+          _undoTo(reader, stale) match {
+            case Ok(_) => _state.use { s => s.shorten(stale) }
+            case Err(e) =>
+              _break(_ended)
+              problem = Some(e)
+          }
+        }
+      }
+    }
+    problem match {
+      case Some(e) => Err(e)
+      case None    => Ok(())
+    }
+  }
+  fn _undoTo(reader: _Reader, place: Int): Result[Unit, SqlError] = {
+    reader.write(_command(3, "rollback to savepoint jez$place; release savepoint jez$place"))?
+    _allFrom(reader, None, None, 0, false).map(r => ())
+  }
+
+  // Commands and scripts, whose results nobody wants
+  fn _run(text: String, token: Array[Long], limit: Duration): Result[Unit, SqlError] = _ask(token, limit, reader => {
+    reader.write(_command(3, text))?
+    _allFrom(reader, None, None, 0, false).map(r => ())
+  })
+
+  fn _planOf(reader: _Reader, text: String): Result[_Plan, SqlError] = _state.use { s => s.plans.get(text) } match {
+    case Some(plan) => Ok(plan)
+    case None =>
+      vl plan = _planFrom(reader, text)?
+      vl old = _state.use { s =>
+        s.plans[text] = plan
+        _push(s.order, text)
+        // Texts that a program puts together could be of any number.
+        if (s.order.size <= _mostPlans) None
+        else {
+          vl oldest = _get(s.order, 0)
+          mt rest = _room[String](s.order.size)
+          for (i : 1 until s.order.size) _push(rest, _get(s.order, i))
+          s.order = rest
+          vl found = s.plans.get(oldest).map(p => p.number)
+          s.plans.remove(oldest)
+          for (key : s.shapes.keys.toVector) if (Some(key[0]) == found) s.shapes.remove(key)
+          found
+        }
+      }
+      old match {
+        case Some(number) => reader.write(_aboutPlan(25, number))?
+        case None         => ()
+      }
+      Ok(plan)
+  }
+  fn _forget(text: String): Unit = _state.use { s => s.plans.get(text) match {
+    case Some(plan) =>
+      s.plans.remove(text)
+      mt rest = _room[String](s.order.size)
+      for (one : s.order) if (one != text) _push(rest, one)
+      s.order = rest
+      for (key : s.shapes.keys.toVector) if (key[0] == plan.number) s.shapes.remove(key)
+    case None => ()
+  } }
+
+  // Asks a query. 'fields' are None if only the number of changed rows counts.
+  fn _query(given_: Sql, fields: String+, most: Int, token: Array[Long], limit: Duration): Result[_Outcome, SqlError] = {
+    vl query = _withLists(given_)
+    _ask(token, limit, reader => _queryBy(reader, query, fields, most) match {
+      // The server has forgotten how it was prepared, or its tables have changed too much.
+      case Err(e) if (e.code == "1243" || e.code == "1615") && !reader.isBroken =>
+        _forget(query._text)
+        _queryBy(reader, query, fields, most)
+      case result => result
+    })
+  }
+
+  fn _queryBy(reader: _Reader, query: Sql, fields: String+, most: Int): Result[_Outcome, SqlError] = {
+    vl text = query._text
+    vl wasThere = _state.use { s => s.plans.contains(text) }
+    _planOf(reader, text) match {
+      // Some commands can't be prepared.
+      case Err(e) if e.code == "1295" && query._values.size == 0 =>
+        reader.write(_command(3, text))?
+        _allFrom(reader, fields, None, most, false).map(r => r[0])
+      case Err(e) => Err(e)
+      case Ok(plan) =>
+        _isRight(plan, query._values.size)?
+        vl key = (plan.number, fields.getOrElse(""))
+        vl known = _state.use { s => s.shapes.get(key) }
+        // This shows before anything happens. The table could have other columns since then.
+        vl misfit: SqlError+ = fields match {
+          case Some(all) if known.isEmpty && all.nonEmpty => _fitted(plan.names, all) match {
+            case Ok(_)  => None
+            case Err(e) => Some(e)
+          }
+          case _ => None
+        }
+        misfit match {
+          case Some(_) if wasThere =>
+            _forget(text)
+            _queryBy(reader, query, fields, most)
+          case Some(e) => Err(e)
+          case None =>
+            reader.write(_executing(plan.number, query._values, false))?
+            vl (outcome, shape) = _allFrom(reader, fields, known, most, true)?
+            shape match {
+              case Some(found) if known.isEmpty || known.exists(k => !_mysql_has(k.told, found.told)) => _state.use { s => s.shapes[key] = found }
+              case _                                                                                  => ()
+            }
+            Ok(outcome)
+        }
+    }
+  }
+
+  fn _check(query: Sql, fields: String, values: Vector[String], token: Array[Long], limit: Duration): Result[Unit, SqlError] = _ask(token, limit, reader => {
+    vl plan = _planOf(reader, query._text)?
+    _isRight(plan, values.size)?
+    if (fields.isEmpty) Ok(()) else _fitted(plan.names, fields).map(f => ())
+  })
+
+  // Starts a transaction inside of the one with the token 'outer', which then can't use the
+  // connection until that is over.
+  fn _begin(outer: Array[Long], limit: Duration): Result[Array[Long], SqlError] = {
+    vl token = _newSignal()
+    _ask(outer, limit, reader => {
+      vl place = _state.use { s => s.tokens.size }
+      reader.write(_command(3, "savepoint jez$place"))?
+      _allFrom(reader, None, None, 0, false)?
+      _state.use { s => _push(s.tokens, token) }
+      Ok(())
+    })?
+    Ok(token)
+  }
+
+  // Ends an inner transaction. If that doesn't work, nobody knows what the outer one
+  // would do, so the connection ends.
+  fn _end(token: Array[Long], limit: Duration, isRight: Bool): Result[Unit, SqlError] = {
+    // Those inside that nobody has ended go with it.
+    vl place = _state.use { s =>
+      vl place = s.placeOf(token)
+      if (place > 0 && !isRight) s.shorten(place + 1)
+      place
+    }
+    if (place < 1) Err(_hasEnded)
+    else {
+      vl result = if (isRight) _run("release savepoint jez$place", token, limit) else _ask(token, limit, reader => _undoTo(reader, place))
+      result match {
+        case Err(e) if e.code != "1213" => _break(_ended)
+        case _                          => _state.use { s => if (s.tokens.size > place) s.shorten(place) }
+      }
+      result
+    }
+  }
+
+  // Ends the outer transaction. The server either answers, or nobody knows.
+  fn _finish(token: Array[Long], limit: Duration): Result[Unit, SqlError] = {
+    vl result = _run("commit", token, limit)
+    vl isOver = _isOver
+    vl isUndone = result == Err(_undone)
+    if (!result.isOk && !isOver) _run("rollback", token, limit)
+    _give(token)
+    result match {
+      case Err(e) if isOver && !isUndone => Err(SqlError(SqlProblem.Unknown, "nobody knows whether the transaction counts, because the server didn't confirm its end: ${e.message}", e.code))
+      case _                             => result
+    }
+  }
+  fn _rollBack(token: Array[Long]): Unit = {
+    _state.use { s =>
+      if (s.placeOf(token) == 0) s.shorten(1)
+      s.isUndone = false
+    }
+    // Without an answer, the server undoes it when the connection ends.
+    if (!_run("rollback", token, 10.seconds).isOk) _break(_ended)
+    _give(token)
+  }
+
+  // Gives the connection back.
+  fn _give(token: Array[Long]): Unit = {
+    vl cursors = _state.use { s =>
+      vl all = Vector(s.cursors)
+      s.cursors = _room[Long](0)
+      all
+    }
+    if (cursors.nonEmpty) _ask(token, 5.seconds, reader => {
+      for (number : cursors) reader.write(_aboutPlan(25, number))?
+      Ok(())
+    })
+    _state.use { s => if (s.placeOf(token) == 0) s.tokens = _room[Array[Long]](0) }
+    _wakeNext(free)
+  }
+
+  // Ends the connection, and what the server does for it.
+  fn _break(error: SqlError): Unit = {
+    _state.use { s => s.fail(error) }
+    connection.close()
+    _wakeNext(free)
+    if (error.problem == SqlProblem.TimedOut) _kill()
+  }
+  fn _kill(): Unit = _openLine(server, 5.seconds, Shared._create(_Waiting())) match {
+    case Ok(line) =>
+      vl token = _newSignal()
+      line._take(token)
+      line._run("kill $thread", token, 5.seconds)
+      line.connection.close()
+    case Err(_) => ()
+  }
+
+  // Ends the connection if nobody waits any more for an answer, or for the end of a transaction.
+  fn _watch(): Unit = {
+    mt goesOn = true
+    while (goesOn) {
+      vl (isOver, isLost, isIdle) = _state.use { s =>
+        vl isAsking = s.busy.size > 0
+        vl isLost = s.problem.isEmpty && (if (isAsking) _is_alone_at(s.busy, 0) else s.tokens.size > 0 && _is_alone_at(s.tokens, 0))
+        if (isLost) s.fail(_ended)
+        (s.problem.nonEmpty, isLost, !isAsking && s.tokens.size == 0 && s.lastUse.elapsed > 10.seconds)
+      }
+      if (isLost) {
+        _break(_ended)
+        _kill()
+      }
+      if (isOver || isLost) goesOn = false else sleep(if (isIdle) 2.seconds else 100.milliseconds)
+    }
+  }
+}
+
+private fn _isRight(plan: _Plan, count: Int): Result[Unit, SqlError] =
+  if (plan.count == count) Ok(())
+  else Err(SqlError(SqlProblem.WrongType, "the query needs ${if (plan.count == 1) "1 value" else "${plan.count} values"}, but has $count. Only '\$' in a text of the program makes them"))
+
+// Opening a connection
+
+private fn _openLine(server: _Server, limit: Duration, free: Shared[_Waiting]): Result[_Line, SqlError] = {
+  vl watch = Stopwatch()
+  vl connection = Connection.open(server.host, server.port, limit).mapErr(e => _fromNet(e, server))?
+  mt reader = _Reader(server, connection, limit)
+  vl (from, to) = reader.packet()?
+  vl kind = reader.kindAt(from)
+  if (kind == 255) _failed(server, _errorAt(reader.bytes, from, to))?
+  if (kind != 10) _no(_strange(server))?
+  // What the server says about itself: a version, the number of the connection, the first 8
+  // bytes of the salt, what it can do, and the rest of the salt with the way to log in.
+  vl start = _mysql_zero(reader.bytes, from, to) + 1
+  vl thread = _mysql_number(reader.bytes, start, 4)
+  vl abilities = _mysql_number(reader.bytes, start + 13, 2)
+  mt salt = _fullBytes(20)
+  for (i : 0 until 8) salt[i] = reader.bytes[start + 4 + i]
+  if (to - start < 44) _no(_strange(server))?
+  for (i : 0 until 12) salt[8 + i] = reader.bytes[start + 31 + i]
+  vl method = _mysql_text(reader.bytes, start + 44, _mysql_zero(reader.bytes, start + 44, to))
+
+  // Long texts, found instead of changed rows, a database, protocol 4.1, transactions, new
+  // passwords, several queries and results, and names of ways to log in
+  vl wanted = 1L + 2L + 4L + 8L + 512L + 8192L + 32768L + 65536L + 131072L + 262144L + 524288L + 2097152L + (if (server.isSecure) 2048L else 0L)
+  fn putStart(): Unit = {
+    _begun()
+    _mysql_put_number(wanted, 4)
+    _mysql_put_number(1073741824L, 4)
+    _mysql_put_number(45L, 1)
+    for (_ : 0 until 23) _mysql_put_number(0L, 1)
+  }
+  mt number = 1
+  if (server.isSecure) {
+    if (abilities / 2048L % 2L == 0L) _no(SqlError(SqlProblem.Connection, "no connection to ${server.place}: the server has no TLS. '?sslmode=disable' behind the address goes on without, so that others on the way can read everything"))?
+    putStart()
+    reader.write(_done(number))?
+    number += 1
+    vl secured = connection.within(limit - watch.elapsed).secure(server.host, server.trust).mapErr(e => _fromNet(e, server))?
+    // Anything that came before TLS could be from somebody on the way.
+    reader = _Reader(server, secured, limit)
+  }
+  vl first = _proof(server, method, salt)
+  putStart()
+  _mysql_put_text(server.user)
+  _mysql_put_number(0L, 1)
+  _mysql_put_sized_bytes(first.getOrElse(_room[Byte](0)))
+  _mysql_put_text(server.database)
+  _mysql_put_number(0L, 1)
+  _mysql_put_text(if (first.isEmpty) "mysql_native_password" else method)
+  _mysql_put_number(0L, 1)
+  reader.write(_done(number))?
+  _logIn(reader, server, salt)?
+  vl line = _Line(server, reader.connection, thread, free)
+  vl token = _newSignal()
+  line._take(token)
+  // Names in quotes and '||' are as in other databases, and all moments are in UTC.
+  line._run("set names utf8mb4, time_zone = '+00:00', sql_mode = concat(@@sql_mode, ',ANSI_QUOTES,PIPES_AS_CONCAT')", token, limit)?
+  line._give(token)
+  Ok(line)
+}
+
+private fn _no(error: SqlError): Result[Unit, SqlError] = Err(error)
+private fn _failed(server: _Server, error: SqlError): Result[Unit, SqlError] = Err(SqlError(if (error.problem == SqlProblem.Other) SqlProblem.Connection else error.problem, "no connection to ${server.place}: ${error.message}", error.code))
+
+// What shows that this side knows the password, or None for a way to log in that jez doesn't know
+private fn _proof(server: _Server, method: String, salt: Array[Byte]): Array[Byte]+ =
+  if (method != "caching_sha2_password" && method != "mysql_native_password") None
+  else {
+    _pg_start()
+    if (server.password.nonEmpty) _mysql_put_proof(server.password, salt, method == "caching_sha2_password")
+    Some(_finished())
+  }
+
+private fn _logIn(reader: _Reader, server: _Server, first: Array[Byte]): Result[Unit, SqlError] = {
+  mt salt = _fullBytes(20)
+  _bytes_copy(first, 0, 20, salt, 0)
+  mt isIn = false
+  mt rounds = 0
+  // In this form, only the server itself can read the password.
+  fn answer(number: Int): Result[Unit, SqlError] = reader.write(_done(number + 1))
+  while (!isIn) {
+    vl (from, to) = reader.packet()?
+    vl number = _mysql_number(reader.bytes, from - 1, 1).toInt
+    vl kind = reader.kindAt(from)
+    rounds += 1
+    if (rounds > 10) _no(_strange(server))?
+    if (kind == 0) isIn = true
+    else if (kind == 255) _failed(server, _errorAt(reader.bytes, from, to))?
+    else if (kind == 254) {
+      vl end = _mysql_zero(reader.bytes, from + 1, to)
+      vl method = _mysql_text(reader.bytes, from + 1, end)
+      if (method == "mysql_clear_password" && server.isSecure) {
+        _begun()
+        _mysql_put_text(server.password)
+        _mysql_put_number(0L, 1)
+        answer(number)?
+      } else {
+        if (to - end < 21) _no(_refusedBy(server, "the server wants a way to log in that jez doesn't know: $method"))?
+        _bytes_copy(reader.bytes, end + 1, end + 21, salt, 0)
+        _proof(server, method, salt) match {
+          case None => _no(_refusedBy(server, "the server wants a way to log in that jez doesn't know: $method"))?
+          case Some(proof) =>
+            _begun()
+            _mysql_put_bytes(proof)
+            answer(number)?
+        }
+      }
+    } else if (kind == 1) {
+      vl next = reader.kindAt(from + 1)
+      if (next == 4) {
+        // The server doesn't have the password at hand, and wants to see it.
+        if (server.isSecure) {
+          _begun()
+          _mysql_put_text(server.password)
+          _mysql_put_number(0L, 1)
+        } else if (server.isHere) {
+          _begun()
+          _mysql_put_number(2L, 1)
+        } else _no(_refusedBy(server, "the server wants to see the password, and that only works with TLS"))?
+        answer(number)?
+      } else if (next == 45 && server.isHere && !server.isSecure) {
+        vl key = _mysql_text(reader.bytes, from + 1, to)
+        _begun()
+        if (!_mysql_put_secret(server.password, salt, key)) {
+          _finished()
+          _no(_strange(server))?
+        }
+        answer(number)?
+      } else if (next != 3) _no(_strange(server))?
+    } else _no(_strange(server))?
+  }
+  Ok(())
+}
+
+// The connections of a database
+
+// Those who wait until a connection has nothing to do.
+class _Waiting {
+  mt signals = _room[Array[Long]](0)
+}
+
+private fn _wakeNext(free: Shared[_Waiting]): Unit = free.use { w =>
+  mt rest = _room[Array[Long]](0)
+  mt isDone = false
+  for (i : 0 until w.signals.size) if (isDone) _push(rest, _get(w.signals, i))
+  else if (!_is_alone_at(w.signals, i)) {
+    _future_finish(_get(w.signals, i))
+    isDone = true
+  }
+  w.signals = rest
+}
+
+// The 'Future' works for as long as something refers to it.
+record _OpenLine(line: _Line, watcher: Future[Unit])
+
+// The right to use a connection alone. When nothing has the token any more, for example
+// because a 'Future' was cancelled, the one that looks after the connection notices that.
+record _Lease(line: _Line, token: Array[Long])
+
+class _PoolState {
+  mt lines = MtVector[_OpenLine]()
+  mt opening = _room[Array[Long]](0)  // one for each connection that somebody opens
+  mt keys = MtMap[String, _Key]()
+  mt isClosed = false
+}
+
+// The primary key of a table, and whether the server counts it up
+record _Key(names: Vector[String], isCounted: Bool)
+
+class _Pool(vl server: _Server, vl most: Int) {
+  vl _free = Shared._create(_Waiting())
+  vl _state = Shared._create(_PoolState())
+
+  // A connection that has nothing to do, or a new one if all are busy and there can be more.
+  fn take(limit: Duration): Result[_Lease, SqlError] = {
+    vl watch = Stopwatch()
+    vl token = _newSignal()
+    mt result: Result[_Lease, SqlError]+ = None
+    while (result.isEmpty) {
+      vl signal = _newSignal()
+      vl limitOfAll = most
+      vl waiting = _free
+      vl (found, isNew, isClosed) = _state.use { s =>
+        mt found: _Line+ = None
+        mt i = 0
+        while (i < s.lines.size && found.isEmpty) {
+          vl line = s.lines[i].line
+          if (line._take(token)) found = Some(line)
+          else if (line._isOver) s.lines.removeAt(i)
+          else i += 1
+        }
+        s.opening = _living(s.opening)
+        vl isNew = found.isEmpty && !s.isClosed && s.lines.size + s.opening.size < limitOfAll
+        if (isNew) _push(s.opening, token)
+        // This has to be known before anybody can give a connection back.
+        else if (found.isEmpty) waiting.use { w => _push(w.signals, signal) }
+        (found, isNew, s.isClosed)
+      }
+      if (isClosed) result = Some(Err(_isClosed))
+      else if (isNew) result = Some(_open(token, limit - watch.elapsed))
+      else found match {
+        case Some(line) => result = Some(Ok(_Lease(line, token)))
+        case None =>
+          vl left = limit - watch.elapsed
+          vl status = if (left > Duration.zero) _future_wait(signal, left._seconds, left._nanos) else 0
+          if (status == 0) result = Some(Err(SqlError(SqlProblem.TimedOut, "no connection to ${server.place} was free within $limit, because transactions and streams have all $most")))
+      }
+    }
+    result.getOrElse(Err(_isClosed))
+  }
+
+  fn _open(token: Array[Long], limit: Duration): Result[_Lease, SqlError] = {
+    vl opened = _openLine(server, limit, _free)
+    vl isClosed = _state.use { s =>
+      mt rest = _room[Array[Long]](0)
+      for (one : s.opening) if (!_mysql_is_same(one, token)) _push(rest, one)
+      s.opening = rest
+      s.isClosed
+    }
+    if (!opened.isOk) _wakeNext(_free)
+    vl line = opened?
+    if (isClosed) Err(_isClosed)
+    else {
+      line._take(token)
+      vl open = _OpenLine(line, Future._create({ line._watch() }))
+      _state.use { s => s.lines.add(open) }
+      Ok(_Lease(line, token))
+    }
+  }
+
+  fn give(lease: _Lease): Unit = lease.line._give(lease.token)
+
+  fn close(): Unit = {
+    vl lines = _state.use { s =>
+      s.isClosed = true
+      vl all = s.lines.toVector
+      s.lines.clear()
+      all
+    }
+    for (open : lines) open.line._break(_isClosed)
+  }
+}
+
+private fn _living(all: Array[Array[Long]]): Array[Array[Long]] = {
+  mt rest = _room[Array[Long]](all.size)
+  for (i : 0 until all.size) if (!_is_alone_at(all, i)) _push(rest, _get(all, i))
+  rest
+}
+
+private fn _asSqlError(error: Error): SqlError = error match {
+  case e: SqlError => e
+  case e           => SqlError(SqlProblem.Other, e.message)
+}
+
+class _PoolDriver(vl _pool: _Pool, vl _limit: Duration) extends _Driver {
+  fn _dialect: Int = 2
+
+  fn _on[R](work: _Lease => Result[R, SqlError]): Result[R, SqlError] = {
+    vl lease = _pool.take(_limit)?
+    vl result = work(lease)
+    _pool.give(lease)
+    result
+  }
+  // In a transaction of its own
+  fn _inside[R](work: _LeaseDriver => Result[R, Error]): Result[R, Error] = {
+    vl inside = _beginning(0, false)?
+    work(inside) match {
+      case Ok(result) =>
+        inside._commit()?
+        Ok(result)
+      case Err(e) =>
+        inside._undo()
+        Err(e)
+    }
+  }
+
+  fn _query(query: Sql, fields: String, most: Int): Result[_Rows, SqlError] = _on(l => l.line._query(query, Some(fields), most, l.token, _limit)).map(r => r.rows)
+  fn _run(query: Sql): Result[Long, SqlError] = _on(l => l.line._query(query, None, 0, l.token, _limit)).map(r => r.changed)
+  fn _script(text: String): Result[Unit, SqlError] = _inside(d => d._script(text).mapErr(e => _asError(e))).mapErr(e => _asSqlError(e))
+
+  // Keep the session until the caller releases its lock. An error or
+  // cancellation must never return a potentially locked connection to the pool.
+  fn _withSession(work: Database => Result[Bool, Error]): Result[Bool, Error] = {
+    vl lease = _pool.take(_limit)?
+    vl result = work(Database(_LeaseDriver(_pool, lease, lease.token, _limit, 0)))
+    if (result.isOk) _pool.give(lease) else lease.line._break(_ended)
+    result
+  }
+
+  fn _begin(level: Int, readOnly: Bool): Result[_Driver, SqlError] = Ok(_beginning(level, readOnly)?)
+  fn _beginning(level: Int, readOnly: Bool): Result[_LeaseDriver, SqlError] = {
+    vl lease = _pool.take(_limit)?
+    vl isolation = if (level == 0) "" else "set transaction isolation level ${if (level == 1) "read committed" else if (level == 2) "repeatable read" else "serializable"}; "
+    lease.line._run("${isolation}start transaction${if (readOnly) " read only" else ""}", lease.token, _limit) match {
+      case Ok(_) => Ok(_LeaseDriver(_pool, lease, lease.token, _limit, level))
+      case Err(e) =>
+        _pool.give(lease)
+        Err(e)
+    }
+  }
+  fn _commit(): Result[Unit, SqlError] = Ok(())
+  fn _undo(): Unit = ()
+
+  fn _cursor(query: Sql, fields: String, count: Int): Result[_Cursor, SqlError] = {
+    vl lease = _pool.take(_limit)?
+    _LeaseDriver(_pool, lease, lease.token, _limit, 0)._open(query, fields, count, true)
+  }
+  fn _insertAll(start: String, width: Int, next: () => Result[Array[_Value]+, Error]): Result[Long, Error] = _inside(d => d._insertAll(start, width, next))
+  fn _insertAndRead(table: String, given_: String, fields: String, values: Array[_Value], rows: Int): Result[_Rows, SqlError] =
+    _inside(d => d._insertAndRead(table, given_, fields, values, rows).mapErr(e => _asError(e))).mapErr(e => _asSqlError(e))
+  fn _copy(command: String, next: () => Result[Array[Byte]+, Error]): Result[Long, Error] = Err(_isMissing("'copy'"))
+  fn _listen(channels: Vector[String]): Result[_Notices, SqlError] = Err(_isMissing("messages"))
+  fn _check(query: Sql, fields: String, values: Vector[String]): Result[Unit, SqlError] = _on(l => l.line._check(query, fields, values, l.token, _limit))
+  fn _within(limit: Duration): _Driver = _PoolDriver(_pool, limit)
+  fn _close(): Unit = _pool.close()
+}
+
+private fn _asError(error: SqlError): Error = error
+
+// '_token' is that of the lease, or a new one for a transaction inside of another one. '_level' is
+// the isolation, as in '_begin'.
+class _LeaseDriver(vl _pool: _Pool, vl _lease: _Lease, vl _token: Array[Long], vl _limit: Duration, vl _level: Int) extends _Driver {
+  fn _dialect: Int = 2
+  fn _isInner: Bool = !_mysql_is_same(_token, _lease.token)
+
+  fn _query(query: Sql, fields: String, most: Int): Result[_Rows, SqlError] = _lease.line._query(query, Some(fields), most, _token, _limit).map(r => r.rows)
+  fn _run(query: Sql): Result[Long, SqlError] = _lease.line._query(query, None, 0, _token, _limit).map(r => r.changed)
+  fn _script(text: String): Result[Unit, SqlError] = _lease.line._run(text, _token, _limit)
+
+  fn _withSession(work: Database => Result[Bool, Error]): Result[Bool, Error] =
+    Err(SqlError(SqlProblem.Other, "a migration outside a transaction needs a database, not a transaction"))
+
+  fn _begin(level: Int, readOnly: Bool): Result[_Driver, SqlError] =
+    if (level > _level) Err(SqlError(SqlProblem.Other, "a transaction inside of another one can't have a higher isolation than that"))
+    else if (readOnly) Err(SqlError(SqlProblem.Other, "in this database, a transaction inside of another one can't be 'readOnly' by itself"))
+    else Ok(_LeaseDriver(_pool, _lease, _lease.line._begin(_token, _limit)?, _limit, _level))
+
+  fn _commit(): Result[Unit, SqlError] = if (_isInner) _lease.line._end(_token, _limit, true) else _lease.line._finish(_token, _limit)
+  fn _undo(): Unit = if (_isInner) _lease.line._end(_token, _limit, false) else _lease.line._rollBack(_token)
+
+  fn _cursor(query: Sql, fields: String, count: Int): Result[_Cursor, SqlError] = _open(query, fields, count, false)
+
+  // With 'isAlone', the connection is only there for this, and goes back at the end.
+  fn _open(given_: Sql, fields: String, count: Int, isAlone: Bool): Result[_Cursor, SqlError] = {
+    vl query = _withLists(given_)
+    vl line = _lease.line
+    vl opened = line._ask(_token, _limit, reader => {
+      // Each cursor needs a plan for itself.
+      vl plan = _planFrom(reader, query._text)?
+      line._state.use { s => _push(s.cursors, plan.number) }
+      _isRight(plan, query._values.size)?
+      _fitted(plan.names, fields)?
+      reader.write(_executing(plan.number, query._values, true))?
+      vl (outcome, shape) = _resultFrom(reader, Some(fields), None, 0, true)?
+      Ok((plan.number, outcome, shape))
+    })
+    opened match {
+      case Ok((number, outcome, Some(shape))) if outcome.status / 64 % 2 == 1 => Ok(_FetchCursor(this, number, shape, count, isAlone))
+      // The server has sent everything at once.
+      case Ok((_, outcome, _)) =>
+        if (isAlone) _pool.give(_lease)
+        Ok(_ReadyCursor(outcome.rows))
+      case Err(e) =>
+        if (isAlone) _pool.give(_lease)
+        Err(e)
+    }
+  }
+
+  // Each part becomes one query, unless that would be too long for the server.
+  fn _insertAll(start: String, width: Int, next: () => Result[Array[_Value]+, Error]): Result[Long, Error] = {
+    vl one = "(${(0 until width).toVector.map(i => "\u0001").join(", ")})"
+    mt done = 0L
+    mt isOver = false
+    while (!isOver) next()? match {
+      case None => isOver = true
+      case Some(values) =>
+        vl rows = values.size / width
+        mt from = 0
+        while (from < rows) {
+          // At most 65535 values, and about 4 MB
+          mt to = from
+          mt size = 0L
+          while (to < rows && (to == from || (to - from + 1) * width < 65536 && size < 4194304L)) {
+            for (k : 0 until width) size += _sizeOf(_get(values, to * width + k))
+            to += 1
+          }
+          mt part = _room[_Value]((to - from) * width)
+          for (i : from * width until to * width) _push(part, _get(values, i))
+          _run(Sql(start + (from until to).toVector.map(i => one).join(", "), part))?
+          from = to
+        }
+        done += rows.toLong
+    }
+    Ok(done)
+  }
+
+  // MySQL has no 'returning', so this reads the rows by their primary key.
+  fn _insertAndRead(table: String, given_: String, fields: String, values: Array[_Value], rows: Int): Result[_Rows, SqlError] = {
+    vl key = _keyOf(table)?
+    vl names = _namesIn(given_)
+    vl outcome = _lease.line._query(_insertion(table, given_, values, rows), None, 0, _token, _limit)?
+    vl places = key.names.map(n => names.indexOf(n))
+    vl read = "select ${_namesIn(fields).map(n => _quotedName(n)).join(", ")} from $table where "
+    if (places.forall(p => p.nonEmpty)) {
+      // In the order in which they were given
+      mt pieces = _room[_SqlPiece](0)
+      mt choice = _noFit().choice
+      vl query = read + key.names.map(n => "${_quotedName(n)} = \u0001").join(" and ")
+      for (row : 0 until rows) {
+        mt wanted = _room[_Value](places.size)
+        for (place : places) _push(wanted, _get(values, row * names.size + place.getOrElse(0)))
+        vl found = _query(Sql(query, wanted), fields, 0)?
+        choice = found.choice
+        for (piece : found.pieces) _push(pieces, piece)
+      }
+      Ok(_Rows(pieces, choice))
+    } else if (key.isCounted && key.names.size == 1) {
+      // One 'insert' gets numbers that follow each other.
+      vl column = _quotedName(key.names[0])
+      mt wanted = _room[_Value](3)
+      _push(wanted, _Value.Whole(outcome.last))
+      _push(wanted, _Value.Whole(outcome.last))
+      _push(wanted, _Value.Whole((rows - 1).toLong))
+      _query(Sql("$read$column >= \u0001 and $column <= \u0001 + \u0001 * @@auto_increment_increment order by $column", wanted), fields, 0)
+    } else Err(SqlError(SqlProblem.Other, "the row can't be read back, because the server doesn't say which value it has given to '${key.names.join(", ")}'. Use 'db.insert', or give the row this value"))
+  }
+
+  fn _keyOf(table: String): Result[_Key, SqlError] = _pool._state.use { s => s.keys.get(table) } match {
+    case Some(key) => Ok(key)
+    case None =>
+      vl line = _lease.line
+      vl plan = line._ask(_token, _limit, reader => line._planOf(reader, "select * from $table"))?
+      mt names = _room[String](0)
+      mt isCounted = false
+      for (i : 0 until plan.names.size) if (_get(plan.types, i) / 1024 % 2 == 1) {
+        _push(names, _get(plan.names, i))
+        if (_get(plan.types, i) / 2048 % 2 == 1) isCounted = true
+      }
+      vl key = _Key(Vector(names), isCounted)
+      if (key.names.isEmpty) Err(SqlError(SqlProblem.Other, "the row can't be read back, because the table $table has no primary key. Use 'db.insert' for it"))
+      else {
+        _pool._state.use { s => s.keys[table] = key }
+        Ok(key)
+      }
+  }
+
+  fn _copy(command: String, next: () => Result[Array[Byte]+, Error]): Result[Long, Error] = Err(_isMissing("'copy'"))
+  fn _listen(channels: Vector[String]): Result[_Notices, SqlError] = Err(_isMissing("messages"))
+  fn _check(query: Sql, fields: String, values: Vector[String]): Result[Unit, SqlError] = _lease.line._check(query, fields, values, _token, _limit)
+  fn _within(limit: Duration): _Driver = _LeaseDriver(_pool, _lease, _token, limit, _level)
+  fn _close(): Unit = _stop("a transaction can't close its database")
+}
+
+// About how many bytes a value takes
+private fn _sizeOf(value: _Value): Long = value match {
+  case Words(x)      => x.size.toLong * 2L
+  case Raw(x)        => x.size.toLong
+  case Literal(_, x) => x.size.toLong
+  case Many(x)       => x.size.toLong * 16L
+  case _             => 8L
+}
+
+// Rows that are all here already
+class _ReadyCursor(vl rows: _Rows) extends _Cursor {
+  mt isOver = false
+  fn _next(): Result[_Rows+, SqlError] = if (isOver) Ok(None) else {
+    isOver = true
+    Ok(Some(rows))
+  }
+}
+
+// Rows that the server keeps, and sends in parts
+class _FetchCursor(vl driver: _LeaseDriver, vl number: Long, vl shape: _Shape, vl count: Int, vl isAlone: Bool) extends _Cursor {
+  mt isOver = false
+
+  fn _next(): Result[_Rows+, SqlError] =
+    if (isOver) Ok(None)
+    else {
+      vl line = driver._lease.line
+      vl (which, form, most) = (number, shape, count)
+      vl result = line._ask(driver._token, driver._limit, reader => {
+        reader.write(_fetching(which, most))?
+        vl found = _rowsFrom(reader, form, true, 2147483647)?
+        if (found[1] / 128 % 2 == 1) {
+          reader.write(_aboutPlan(25, which))?
+          line._state.use { s =>
+            mt rest = _room[Long](0)
+            for (one : s.cursors) if (one != which) _push(rest, one)
+            s.cursors = rest
+          }
+        }
+        Ok(found)
+      })
+      isOver = result match {
+        case Ok((_, status)) => status / 128 % 2 == 1
+        case Err(_)          => true
+      }
+      if (isOver && isAlone) driver._pool.give(driver._lease)
+      result.map(found => Some(found[0]))
+    }
+}
+
+private fn _mysql_put_number(value: Long, size: Int): Unit = _native
+private fn _mysql_put_real(value: Double): Unit = _native
+private fn _mysql_put_text(text: String): Unit = _native
+private fn _mysql_put_bytes(bytes: Array[Byte]): Unit = _native
+private fn _mysql_put_sized(text: String): Unit = _native
+private fn _mysql_put_sized_bytes(bytes: Array[Byte]): Unit = _native
+private fn _mysql_put_query(text: String): Unit = _native
+private fn _mysql_put_proof(password: String, salt: Array[Byte], isNew: Bool): Unit = _native
+private fn _mysql_put_secret(password: String, salt: Array[Byte], key: String): Bool = _native
+private fn _mysql_frame(bytes: Array[Byte], number: Int): Int = _native
+private fn _mysql_split(bytes: Array[Byte], to: Array[Byte]): Unit = _native
+private fn _mysql_number(bytes: Array[Byte], at: Int, size: Int): Long = _native
+private fn _mysql_size(bytes: Array[Byte], at: Int): Long = _native
+private fn _mysql_after(bytes: Array[Byte], at: Int): Int = _native
+private fn _mysql_text(bytes: Array[Byte], from: Int, to: Int): String = _native
+private fn _mysql_zero(bytes: Array[Byte], at: Int, end: Int): Int = _native
+private fn _mysql_copy(bytes: Array[Byte], from: Int, to: Array[Byte]): Unit = _native
+private fn _mysql_is_same(a: Array[Long], b: Array[Long]): Bool = _native
+private fn _mysql_has(a: Array[Byte], b: Array[Byte]): Bool = _native
+private fn _mysql_needs(bytes: Array[Byte], at: Int, end: Int): Int = _native
+private fn _mysql_packet(bytes: Array[Byte], at: Int, end: Int): Long = _native
+private fn _mysql_column_name(bytes: Array[Byte], from: Int, to: Int): String = _native
+private fn _mysql_column(bytes: Array[Byte], from: Int, to: Int): Int = _native
+private fn _mysql_rows(bytes: Array[Byte], at: Int, end: Int, types: Array[Int], columns: Array[Int], kinds: Array[Int], isBinary: Bool, state: Array[Int]): Int = _native
+private fn _mysql_found(bytes: Array[Byte], at: Int, types: Array[Int], column: Int, isBinary: Bool): String = _native
+private fn _mysql_length(text: String): String = _native
+private fn _mysql_decoded(text: String): String = _native

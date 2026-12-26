@@ -1,0 +1,10 @@
+// The package 'mysql': what the commands 'jez sql' run. They compile a program
+// that only calls this.
+
+import jez.sql.*
+
+object SqlTools {
+  fn run(): Result[Unit, Error] = _runTools(Mysql.open(_mysql_setting("DATABASE_URL"))?, _mysql_setting("JEZ_SQL_COMMAND"), _mysql_setting("JEZ_SQL_DATA"))
+}
+
+private fn _mysql_setting(name: String): String = _native

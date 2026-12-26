@@ -1,0 +1,5 @@
+name = sqlite
+version = 0.1.0
+description = "SQLite 3.55.0, built into the program"
+license = MPL-2.0
+native = 2

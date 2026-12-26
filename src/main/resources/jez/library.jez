@@ -5291,6 +5291,10 @@ fn _run_task(task: _Task): Unit = {
 }
 
 // The state of a 'Future' without work, for one that waits until another one finishes it.
+// Stands for something in C, which ends when nothing refers to this any more. '_at' is the
+// address of a 'Handle' in 'jez.h', or 0.
+class _Handle(vl _at: Long)
+
 fn _newSignal(): Array[Long] = {
   vl signal = Array.fill(4, 0L)
   _share(signal)

@@ -13,9 +13,9 @@ final case class NativePackage(name: String, sources: List[(String, String)], co
 
 object NativePackage:
   /** The versions of the native interface that this compiler has: the headers in `native/`, and the private names of the
-    * library that `packages/interface-1.txt` lists.
+    * library that `packages/interface-1.txt` lists. Version 2 only adds to version 1.
     */
-  val versions: Set[Int] = Set(1)
+  val versions: Set[Int] = Set(1, 2)
 
   /** Reads the files in a folder. An editor can have newer texts of them. */
   def in(name: String, folder: Path, read: Path => String): NativePackage =

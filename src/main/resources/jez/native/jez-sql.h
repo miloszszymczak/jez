@@ -62,6 +62,30 @@ void sha256_start(Sha256 *h);
 void sha256_add(Sha256 *h, const void *data, size_t size);
 void sha256_end(Sha256 *h, unsigned char *result);
 
+// From version 2 on, for databases with other forms of values. A cell is a value as they have it.
+typedef enum {
+  CELL_NULL, CELL_WHOLE,
+  CELL_UNSIGNED,  // `whole` without a sign
+  CELL_REAL, CELL_TEXT, CELL_BYTES,
+  CELL_MOMENT,    // microseconds since 1970
+  CELL_LENGTH     // microseconds
+} CellForm;
+
+typedef struct {
+  CellForm form;
+  int32_t size;
+  int64_t whole;
+  double real;
+  const char *bytes;
+} SqlCell;
+
+// The type of PostgreSQL for a field. `kind` is the character that the compiler uses for its type.
+int32_t sql_type_for(int32_t kind, bool is_array);
+// Writes a value with its size, as a part of a row. Returns false if it doesn't fit the type, and has written `null` then.
+bool sql_put_cell(const SqlCell *cell, int32_t kind, bool is_array);
+// Writes what is in a cell, for a message.
+void sql_show_cell(const SqlCell *cell);
+
 #pragma GCC visibility pop
 
 #endif

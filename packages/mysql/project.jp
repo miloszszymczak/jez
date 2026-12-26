@@ -1,0 +1,5 @@
+name = mysql
+version = 0.1.0
+description = "Connections to MySQL and MariaDB, with a pool"
+license = MPL-2.0
+native = 2

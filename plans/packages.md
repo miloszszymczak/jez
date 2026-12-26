@@ -10,7 +10,7 @@ Both follow something outside of jez: the versions of PostgreSQL, and those of A
 
 | Question | Decision |
 | --- | --- |
-| Where they live | In `packages/postgres` and `packages/avro`, each a whole project. Each can move to a repository of its own later, because the index needs one with version tags. |
+| Where they live | In `packages/postgres` and `packages/avro` (later also [`sqlite` and `mysql`](databases.md)), each a whole project. Each can move to a repository of its own later, because the index needs one with version tags. |
 | Imports | `import postgres.Postgres` and `import avro.*` instead of `jez.sql.postgres` and `jez.avro` |
 | Private functions of the library, and C | Only a *native package* may use them. It has `native = 1` in `project.jp`. |
 | Who may write one | Packages in a folder, because those are the user's own, and those from `github.com/jez-lang`. From elsewhere, `native` is an error. |

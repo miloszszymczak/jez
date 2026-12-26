@@ -63,6 +63,9 @@ object Lowering:
     /** Closes what a `_Socket` stands for. */
     val dropSocket = "jez_net_drop"
 
+    /** The same for a `_Handle`. */
+    val dropHandle = "jez_handle_drop"
+
     val characterFrom = "jez_character_from"
     val characterAt = "jez_character_at"
     val equal = "jez_text_equal"
@@ -87,6 +90,7 @@ object Lowering:
       External(endLine, Nil, CoreType.Unit),
       External(cancelFuture, List(CoreType.Array(CoreType.Int64)), CoreType.Unit),
       External(dropSocket, List(CoreType.Int64), CoreType.Unit),
+      External(dropHandle, List(CoreType.Int64), CoreType.Unit),
       External(characterFrom, List(CoreType.Text, CoreType.Int32), CoreType.Int32, effects = running),
       External(characterAt, List(CoreType.Text, CoreType.Int32), CoreType.Int32, effects = running),
       External(equal, List(CoreType.Text, CoreType.Text), CoreType.Bool, effects = ending),
@@ -557,6 +561,7 @@ private final class Lowering(mode: BuildMode, sources: Sources, stops: Stops, wi
         val types = data.definition.typeParams.zip(data.args).toMap
         if data.definition.isFuture then dataTypes.end(keyOf(data), Runtime.cancelFuture)
         if data.definition.isSocket then dataTypes.end(keyOf(data), Runtime.dropSocket)
+        if data.definition.isHandle then dataTypes.end(keyOf(data), Runtime.dropHandle)
         if data.definition.isShared || data.definition.isChannel then dataTypes.guard(keyOf(data))
         dataTypes.addShared(keyOf(data), storedFields(data.definition).map(field => fieldType(field, field.tpe.get.replace(types))))
       case DataKind.Array => throw IllegalArgumentException("an array has no layout")

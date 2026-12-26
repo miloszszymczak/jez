@@ -35,6 +35,13 @@ object NativeInterface:
     val others = types.replaceAllIn(text, "").linesIterator.filter(line => line.matches("[A-Za-z_#].*") && !line.matches("#(if|endif|else|elif|include|pragma).*"))
     types.findAllIn(text).map(_.replaceAll("\\s+", " ")).toList ++ others.map(_.replaceAll(" \\{.*", ""))
 
+  /** All that a package could use, as in `show`, whether one does or not. */
+  def all: Set[String] =
+    val packages = Files.readString(library.resolve("packages.txt")).linesIterator.map(_.trim.split(" +")).map(line => line(0) -> line(1)).toList
+    val declared = (("jez", "library.jez") :: packages).flatMap((path, file) => declarations(Files.readString(library.resolve(file))).map((_, line) => s"$path: $line"))
+    val headers = List("jez.h", "jez-json.h", "jez-sql.h").flatMap(name => inHeader(name).map(line => s"$name: $line"))
+    (declared ++ headers).toSet
+
   def show(): String =
     val packages = Files.readString(library.resolve("packages.txt")).linesIterator.map(_.trim.split(" +")).map(line => line(0) -> line(1)).toList
     val all = (("jez", "library.jez") :: packages).map((path, file) => path -> declarations(Files.readString(library.resolve(file))))
@@ -49,4 +56,4 @@ object NativeInterface:
     val builtin = used.filter(name => compiler.contains(s"\"$name\"")).toList.sorted.map(name => s"compiler: $name")
     val jez = builtin ++ all.filter((path, _) => imported(path)).groupMap(_._1)(_._2).toList.sortBy(_._1).flatMap((path, files) => files.flatten.filter((name, _) => used(name)).map((_, line) => s"$path: $line").distinct.sorted)
     val headers = List("jez.h", "jez-json.h", "jez-sql.h").flatMap(name => inHeader(name).map(line => s"$name: $line"))
-    (("# Version 1 of the native interface. `NativePackageSuite` compares it with the library." :: jez) ++ ("" :: headers)).mkString("", "\n", "\n")
+    (("# Version 2 of the native interface. `NativePackageSuite` compares it with the library." :: jez) ++ ("" :: headers)).mkString("", "\n", "\n")

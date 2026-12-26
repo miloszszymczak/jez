@@ -4,7 +4,7 @@
 #ifndef JEZ_H
 #define JEZ_H
 
-#define JEZ_NATIVE 1
+#define JEZ_NATIVE 2
 
 #include <math.h>
 #include <pthread.h>
@@ -139,6 +139,9 @@ bool exact_give(bool is_negative, Exact size, int32_t scale);
 int32_t exact_digits(Exact value);
 int32_t exact_read(const char *at, int64_t length);
 int wide_size(const Wide *value);
+
+// From version 2 on: the start of something that a `_Handle` in jez stands for. `end` frees it.
+typedef struct { void (*end)(void *self); } Handle;
 
 #pragma GCC visibility pop
 

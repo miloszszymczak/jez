@@ -3,7 +3,7 @@ title: SQL and PostgreSQL
 description: Queries with safe values, rows as records, transactions, and results as streams.
 ---
 
-`jez.sql` has queries and what comes back from them. The package `postgres` connects to PostgreSQL, from version 14 on. The driver is written in jez, so nothing has to be installed for it.
+`jez.sql` has queries and what comes back from them. The package `postgres` connects to PostgreSQL, from version 14 on. The driver is written in jez, so nothing has to be installed for it. There are also packages for [SQLite and MySQL](/jez/library/sqlite-mysql/).
 
 It is a [package of its own](/jez/start/packages/#native-packages), which doesn't come with the compiler. Add it to a [project](/jez/start/projects/):
 
@@ -375,7 +375,7 @@ Check the database before retrying. If the command completed, verify the file an
 
 ## Checking queries
 
-`jez sql` uses the driver that the project names in `dependencies`.
+`jez sql` uses the package in `dependencies` that fits the address, such as `postgres` for `postgres://…`.
 
 The compiler doesn't need a database, so it can't know whether a column exists. `jez sql check` asks the one in `DATABASE_URL` about all queries of the project, without running them:
 

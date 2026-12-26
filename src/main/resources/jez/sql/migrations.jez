@@ -1,11 +1,16 @@
 // The package 'jez.sql': changes of a database that are kept in files.
 
 import jez.io.File
+import jez.json.*
 import jez.time.*
 
 private record _Migration(number: Long, name: String, path: String)
 
-private vl _migrationsTable = "create table if not exists jez_migrations (name text primary key, checksum text not null, applied_at timestamptz not null default now())"
+// In the dialects of '_Driver'
+private fn _migrationsTable(dialect: Int): String =
+  if (dialect == 1) "create table if not exists jez_migrations (name text primary key, checksum text not null, applied_at text not null default current_timestamp)"
+  else if (dialect == 2) "create table if not exists jez_migrations (name varchar(255) primary key, checksum varchar(100) not null, applied_at timestamp not null default current_timestamp)"
+  else "create table if not exists jez_migrations (name text primary key, checksum text not null, applied_at timestamptz not null default now())"
 
 private fn _wrongMigration[T](message: String): Result[T, Error] = Err(SqlError(SqlProblem.Other, message))
 
@@ -33,7 +38,7 @@ private fn _migrationsIn(folder: String): Result[Vector[_Migration], Error] = {
 
 // Whether the file still has to run. Only one program at a time gets an answer.
 private fn _isNew(tx: Database, file: _Migration, checksum: String): Result[Bool, Error] = {
-  tx.run(Sql.raw(_migrationsTable))?
+  tx.run(Sql.raw(_migrationsTable(tx._driver._dialect)))?
   vl name = file.name
   tx.first[String]("select checksum from jez_migrations where name = $name")? match {
     case Some(old) if old.startsWith("pending:") => _unfinished(name)
@@ -61,21 +66,25 @@ fn _migrate(given_: Database, folder: String): Result[Vector[String], Error] = {
     vl text = File(file.path).read()?
     vl checksum = _sql_digest(text)
     // Some commands, such as 'create index concurrently', can't be in a transaction.
-    vl isAlone = text.startsWith("-- no transaction")
+    // MySQL ends a transaction at each 'create table', so nothing could be undone.
+    vl dialect = db._driver._dialect
+    vl isAlone = text.startsWith("-- no transaction") || dialect == 2
     vl hasRun = (if (isAlone) db._driver._withSession(session => {
-      session.run("select pg_advisory_lock(7236837)")?
+      _lockFor(session, dialect)?
       vl isNew = _isNew(session, file, checksum)?
       if (isNew) {
         // A crash between execution and recording success has no safe automatic retry.
         vl name = file.name
         _remember(session, name, "pending:$checksum")?
         session.runScript(text)?
-        session.run("update jez_migrations set checksum = $checksum, applied_at = now() where name = $name")?
+        session.run("update jez_migrations set checksum = $checksum, applied_at = current_timestamp where name = $name")?
       }
-      session.run("select pg_advisory_unlock(7236837)")?
+      if (dialect == 0) session.run("select pg_advisory_unlock(7236837)")?
+      if (dialect == 2) session.run("do release_lock('jez_migrations')")?
       Ok(isNew)
     }) else db.transaction(tx => {
-      tx.run("select pg_advisory_xact_lock(7236837)")?
+      // In SQLite, only one transaction at a time can write.
+      if (dialect == 0) tx.run("select pg_advisory_xact_lock(7236837)")?
       vl isNew = _isNew(tx, file, checksum)?
       if (isNew) {
         tx.runScript(text)?
@@ -88,9 +97,43 @@ fn _migrate(given_: Database, folder: String): Result[Vector[String], Error] = {
   Ok(Vector(done))
 }
 
+private fn _lockFor(session: Database, dialect: Int): Result[Unit, SqlError] = {
+  if (dialect == 0) session.run("select pg_advisory_lock(7236837)")?
+  if (dialect == 2 && session.one[Int+]("select get_lock('jez_migrations', 604800)")? != Some(1)) Err(SqlError(SqlProblem.TimedOut, "another program runs migrations"))
+  else Ok(())
+}
+
 private fn _inFile(path: String, error: Error): Error = error match {
   case e: SqlError if e.code.nonEmpty => SqlError(e.problem, "$path: ${e.message}", e.code, e.detail, e.hint, e.table, e.column, e.constraint)
   case e                              => e
 }
 
 fn _sql_digest(text: String): String = _native
+
+// What the commands 'jez sql' run, for the packages with version 2 of the native interface.
+fn _runTools(db: Database, command: String, data: String): Result[Unit, Error] =
+  if (command == "migrate") {
+    vl done = db.migrate(data)?
+    if (done.isEmpty) print("nothing to do") else for (name : done) print("applied $name")
+    Ok(())
+  } else {
+    // Each query has its text, the lines of '_sqlFields' for its rows, and one for each
+    // value. The lines printed here have the number of a query and what is wrong with it.
+    vl queries = Json.read[Vector[Vector[String]]](File(data).read()?)?
+    mt lost: SqlError+ = None
+    for (i : 0 until queries.size if lost.isEmpty) {
+      vl query = queries[i]
+      // Each value is there as '$1'.
+      mt text = query[0]
+      if (db._driver._dialect != 0) for (k : 2 until query.size) text = text.replace("\$${query.size - k}", "\u0001")
+      db._driver._check(Sql.raw(text), query[1], query.drop(2)) match {
+        case Ok(_)                                        => ()
+        case Err(e) if e.problem == SqlProblem.Connection => lost = Some(e)
+        case Err(e)                                       => print("$i ${e.message.replace("\n", " ")}${if (e.hint.isEmpty) "" else ". " + e.hint}")
+      }
+    }
+    lost match {
+      case Some(e) => Err(e)
+      case None    => Ok(())
+    }
+  }

@@ -1,0 +1,27 @@
+import jez.sql.*
+import sqlite.Sqlite
+
+record User(id: Int, name: String)
+
+private fn withUsers(): Result[Database, SqlError] = {
+  vl db = Sqlite.open(":memory:")?
+  db.runScript("create table user (id integer primary key, name text not null)")?
+  db.insertAll(List(User(1, "Ann"), User(2, "O'Neil")))?
+  Ok(db)
+}
+
+@test
+fn rowsComeBack(): Result[Unit, SqlError] = {
+  given("two users") { vl db = withUsers()? }
+  when { vl found = db.all[User]("select * from user where id in (${List(1, 2)}) order by id")? }
+  then { found == Vector(User(1, "Ann"), User(2, "O'Neil")) }
+  Ok(())
+}
+
+@test
+fn queriesFromCode(): Result[Unit, SqlError] = {
+  given("two users") { vl db = withUsers()? }
+  when { vl names = db.from[User].where(id > 1).map(name).all()? }
+  then { names == Vector("O'Neil") }
+  Ok(())
+}
