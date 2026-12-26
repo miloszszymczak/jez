@@ -7,7 +7,7 @@
 | Order | Experiment | Evidence to collect | State on 26 December 2026 |
 | --- | --- | --- | --- |
 | 1 | Map LLVM remarks and Jez decisions to source locations | Explain one missed optimization in each of `matrix`, `pipelines` and `tables` | **Done**, see [the report](#the-optimization-report) |
-| 2 | Compare upstream LLVM 23, optimization levels and cross-module inlining separately | Runtime, code size and cold and cached build times | O3 and ThinLTO measured with Apple's clang, neither is worth it. **Open:** upstream LLVM 23, which has to be downloaded, and x86-64 |
+| 2 | Compare upstream LLVM 23, optimization levels and cross-module inlining separately | Runtime, code size and cold and cached build times | **Done** on arm64: O3, ThinLTO and [upstream LLVM 23](#upstream-llvm-23), none is a clear gain. **Open:** x86-64 |
 | 3 | Specialize small top-k queries and single-lookup map updates | Bytes allocated, probes and latency across input sizes | **Done**, see [counts](#counts-and-updates) |
 | 4 | Infer and verify borrowing and effects, then introduce scoped views | Copies, reference-count operations and failure order | Effects of natives are declared. Borrowed elements, checked contracts and views of texts are **done**, see [borrowing](#borrowing-in-loops) and [views](#views-of-texts) |
 | 5 | Try specialized dataset aggregation and compound sort keys | Peak memory, throughput, output order and scaling by core count | **Done**, see [groups and sort keys](#groups-and-sort-keys-of-datasets) |
@@ -126,6 +126,29 @@ Builds take up to 0.03 s longer (`datasets`: 3.38 → 3.41 s). No program in `be
 
 **Not tried:** a hash table that all threads share. It could help with many groups, which take as long as before, but needs atomic operations for each row.
 
+## Upstream LLVM 23
+
+The official build of LLVM 23.1.5 against Apple clang 21, both with `-O2`, for the same processor (`apple-m1`) and with Apple's linker. jez needs no change for it: it uses the `clang` that comes first in the `PATH`. `SDKROOT` was set to the output of `xcrun --show-sdk-path`.
+
+| What | LLVM 23 against Apple's clang |
+| --- | --- |
+| `chain`, `deques`, `prefixes`, `trees` | 4 to 7 % faster, also with the order of the runs swapped |
+| `words` | 3 to 4 % slower |
+| The other 26 benchmarks | within about 4 % |
+| `sorted(price)` of 2,000,000 rows | about 25 % slower with all cores, the same with one |
+| `l[4:5].toInt` | 17 % slower |
+| Executables | 0.3 % smaller in all |
+| Build with the runtime in the cache | small programs the same, `datasets` 3.3 → 3.0 s, 24 operations on datasets 10.1 → 8.3 s |
+| Build without a cache | 3.4 → 3.0 s |
+
+Mixing both compilers showed where this comes from. The gains and the slower sort are in the code of the program, and the slower `toInt` is in the runtime in C. For the sort, leaving out vectorization or unrolling changed nothing. Its exact cause is not known.
+
+**O3 with LLVM 23** is no gain either: of 12 benchmarks, `chain` and `functions` got 16 to 17 % slower, `deques` and `prefixes` 5 to 7 %, and only `tables` 5 % faster.
+
+Six suites passed with LLVM 23: Semantics, ExactNumber, Pass, Json, Dataset and Collection. Those that need sanitizers were not run, because their libraries were left out of the download.
+
+**Decision:** jez stays with the `clang` of the system. The differences are small and go both ways, and a compiler of its own would be a download of 870 MB.
+
 ## Linking the runtime with ThinLTO
 
 `-flto=thin` for the program and the C runtime, with a cache of its own, against ordinary linking. Eight runs each in turns, the median of the last 20 rounds.
@@ -208,7 +231,7 @@ done
 
 ## LLVM and the native runtime
 
-[LLVM 23.1.8](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.8) is the latest upstream stable release I found. The local Apple version has separate numbering. No upstream 23 binary was used for the timings.
+[LLVM 23.1.8](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.8) is the latest upstream stable release I found. The local Apple version has separate numbering. The [comparison](#upstream-llvm-23) used 23.1.5, the newest one with a build for Macs.
 
 - **Make missed optimizations actionable today.** *Done as `--report`, see above.* The local remarks reported `<unknown>:0:0`. The idea was: preserve source spans through specialization, inlining and fusion. Emit LLVM line tables with inlined call sites. Offer a diagnostic build that keeps IR and captures [vectorizer remarks](https://llvm.org/docs/Vectorizers.html) including `-Rpass-analysis=loop-vectorize`. Pair these with reasons from [Loops.scala](../src/main/scala/jez/core/Loops.scala) and [Chains.scala](../src/main/scala/jez/lower/Chains.scala). Distinguish an unproven bound from an alias check or a cost-model decision. Keep this optional to measure its compile-time cost.
 - **Test LLVM 23 at the runtime boundary.** [LLVM 23 changes](https://releases.llvm.org/23.1.0/docs/ReleaseNotes.html) include target-feature compatibility checks even for `alwaysinline`, narrower accepted assume bundles and point-of-definition semantics for `dereferenceable`. Test baseline and specialized AVX2/FMA paths independently when enabling LTO. Verify IR on each supported toolchain. Never rely on a pointer attribute to preserve a buffer across resize or release.
