@@ -492,6 +492,9 @@ final class Signature(
   /** The text of `@test`, which can be empty. */
   var testText: Option[String] = None
 
+  /** Whether `inject` can call it to create something. */
+  var isService: Boolean = false
+
   private var checkedBody: Expr = Expr.Invalid
   @volatile private var bodyCheck: Option[() => Expr] = None
 

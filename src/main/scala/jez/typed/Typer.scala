@@ -868,6 +868,13 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
       Type.Unknown
     }
 
+  private val insideFunction = "a service has to stand outside of functions"
+
+  private def addService(definition: DataType | Signature, annotation: syntax.Annotation, span: Span): Unit =
+    if file.isTest then errors.report("a file in the test folder can't have services, because the tests would find two of everything. Pass the object to 'inject'", annotation.span)
+    // What packages of others need is up to the program.
+    else if !file.path.headOption.exists(_.contains(jez.Dependencies.mark)) then shared.services += Service(definition, placeOf(span), file.name, span, file.source.fold(0)(_.start))
+
   private def fillIn(source: DataSource): Unit =
     val data = source.data
     val typeNames = namesOf(data.typeParams)
@@ -880,10 +887,7 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
     for notes <- notes; (made, one) <- data.cases.zip(source.cases) if data.isEnum do notes.define(made, one.name, one.span)
     Annotations(errors).read(data, source.annotations, data.cases.zip(source.cases).map((made, one) => (made, one.annotations, one.params.getOrElse(Nil))))
     for annotation <- source.annotations.find(_.name == "service") if (data.isClass || data.isObject) && data.typeParams.isEmpty do
-      if Lifting.isLifted(source.name) then errors.report("a service has to stand outside of functions", annotation.span)
-      else if file.isTest then errors.report("a file in the test folder can't have services, because the tests would find two of everything. Pass the object to 'inject'", annotation.span)
-      // What packages of others need is up to the program.
-      else if !file.path.headOption.exists(_.contains(jez.Dependencies.mark)) then shared.services += Service(data, placeOf(source.span), file.name, source.span, file.source.fold(0)(_.start))
+      if Lifting.isLifted(source.name) then errors.report(insideFunction, annotation.span) else addService(data, annotation, source.span)
     if data.isClass then
       for one <- source.cases; param <- one.params.getOrElse(Nil) if param.kind == ParamKind.OnDemand do
         errors.report("a class parameter can't be evaluated only when used", param.span)
@@ -1172,6 +1176,7 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
       receiverName = receiverName
     )
     Annotations(errors).readFunction(signature, function)
+    for annotation <- function.annotations.find(_.name == "service") if signature.isService do addService(signature, annotation, function.span)
     for notes <- notes do notes.define(signature, function.name, function.span)
     later += { () =>
       val locals = entriesOf(signature)
@@ -1216,6 +1221,7 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
       val around = scope.copy(names = outer, typeNames = typeNames, typeParams = scope.typeParams ++ typeParams, placeholders = Nil, outside = scope.outside ++ changeable, ending = None, rows = None)
       val params = function.params.map(parameters(_, typeNames, around, checks))
       val signature = Signature(function.name, Place.Local(scope.typeParams), typeParams, params, typeOf(function.result, typeNames), isPrivate = false, isInfix = false, isOverride = false, isFinished = true, origin = origin)
+      for annotation <- function.annotations.find(_.name == "service") do errors.report(insideFunction, annotation.span)
       for notes <- notes do notes.defineLocal(signature, function.name, function.span)
       (function, signature, around)
     }

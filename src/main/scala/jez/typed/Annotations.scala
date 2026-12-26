@@ -63,6 +63,19 @@ private final class Annotations(errors: Errors):
       for annotation <- source.annotations.find(_.name == "test") do
         if signature.place != jez.typed.Place.File then errors.report("only a function outside of types can be a test", annotation.span)
         else signature.testText = if annotation.args.isEmpty then Some("") else text(annotation).orElse(Some(""))
+      for annotation <- source.annotations.find(_.name == "service") do
+        def wrong(problem: String) = errors.report(problem, annotation.span)
+        val name = signature.name
+        if annotation.args.nonEmpty then wrong("'@service' takes no arguments")
+        else if signature.place != jez.typed.Place.File then wrong("only a function outside of types can be a service")
+        else if signature.testText.isDefined then wrong("a function can't have both '@test' and '@service'")
+        else if signature.typeParams.nonEmpty then wrong(s"'$name' has type parameters, so it can't be a service. Nothing says what they stand for")
+        else if signature.parameters.exists(_.kind == syntax.ParamKind.OnDemand) then wrong(s"'$name' has a parameter with '=>', so it can't be a service")
+        else signature.result.known match
+          case Type.Unit                    => wrong(s"'$name' gives nothing back, so it can't be a service")
+          case Type.Data(DataType.Result, _) => wrong(s"'$name' gives a Result, but creating a service can't fail. Call it in 'main', and pass what it gives to 'inject'")
+          case Type.Data(DataType.Option, _) => wrong(s"'$name' gives an optional, but a service is always there. Call it in 'main', and pass what it gives to 'inject'")
+          case _                            => signature.isService = true
     val params = signature.parameters.zip(source.params.getOrElse(Nil)).filter(_._2.annotations.nonEmpty)
     // Only the library can say how to count references. See `isLent` in the internal tree.
     val (lent, others) = params.partition((_, param) => signature.isLibrary && param.annotations.map(_.name) == List("_lent"))
@@ -178,7 +191,7 @@ private[jez] object Annotations:
     "header" -> List(Place.Parameter),
     "cookie" -> List(Place.Parameter),
     "test" -> List(Place.Function),
-    "service" -> List(Place.Class, Place.Object)
+    "service" -> List(Place.Class, Place.Object, Place.Function)
   )
 
   private val examples = Map("name" -> "e-mail", "alias" -> "mail", "tag" -> "kind", "table" -> "users", "header" -> "X-Id", "cookie" -> "session", "test" -> "large orders get a discount") ++ ("path" :: methods.keys.toList).map(_ -> "/users")

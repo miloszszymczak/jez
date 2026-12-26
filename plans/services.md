@@ -1,6 +1,6 @@
 # Services
 
-Planned on 2026-12-26. Stages 1 to 3 are built, the others are not.
+Planned on 2026-12-26. Stages 1 to 4 are built, the last one is not.
 
 A program names its parts with `@service`, and the compiler writes the code that creates them and passes them to each other. Nothing happens by name or by looking types up while the program runs: a part that is missing is an error of the compiler, and the finished program is the same as one wired by hand.
 
@@ -147,7 +147,7 @@ Stage 1 is useful without the others.
 
 ### Stage 2, on 2026-12-26
 
-- **`Services.scala`** picks and creates the services, and `ServicesSuite` has a test for each row and each error above, apart from those for `Shared` and functions. The Core of a call of `inject` is equal to that of the same code written by hand, in both kinds of build.
+- **`Services.scala`** picks and creates the services, and `ServicesSuite` has a test for each row and each error above. The Core of a call of `inject` is equal to that of the same code written by hand, in both kinds of build.
 - **Settled while building:**
   - A passed value that nothing needs is an error. Otherwise, a wrong type would go unnoticed where a service or a default value fits.
   - A `List` or `Vector` is one of services only if its elements are a trait, a class or an object. A `Vector[String]` without a value is an error and not empty.
@@ -163,6 +163,14 @@ Stage 1 is useful without the others.
 - **Folders without a project:** hidden folders, other projects, links, and folders whose names can't be packages are left out. All programs in such a folder share their services, so two programs with a `Mailer` each need folders of their own, or a project.
 - **The test folder** can't have services. Tests find those of the project, and pass others to `inject`.
 - Checked with a small project on the command line: `run`, `check`, `check --services` and `test` find the same services.
+
+### Stage 4, on 2026-12-26
+
+- **Functions** give what their result type says, so a function for a `Mailer` doesn't fit a parameter for the class behind it. They can be private, and have defaults. Not allowed: type parameters, parameters with `=>`, `Unit`, an optional or a `Result`.
+- **`Shared[Store]`** gets the service `Store` with one lock for all. It also works with a trait, but then all have to ask for the same type, because one `Store` can't have two locks.
+- **What only the `Store` uses** is created inside of the `Shared`, so it can change too. If something else uses it as well and it can change, the compiler refuses it as in code written by hand. This also covers the fields of fields: a service gets its parts only from its parameters, so whoever holds the same `Store` has asked for it.
+- **A `Store` that was passed without a `Shared`** is an error where a `Shared[Store]` is needed. Otherwise, there would be two of them.
+- Two controllers that change one `Store` give the right counts with 50 requests at once, and ThreadSanitizer finds no races.
 
 ## Left out for now
 
