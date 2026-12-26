@@ -7,31 +7,38 @@ record OrderedSet[T](_map: OrderedMap[T, Bool] = OrderedMap[T, Bool]()) extends 
   fn isEmpty: Bool = _map.isEmpty
   fn _fresh: Array[T] = for (pair : _map._fresh) yield pair[0]
   fn contains(value: T): Bool = _map.contains(value)
+  // The same values as a 'Set', which has no certain order.
   fn toSet: Set[T] = _setOf(_fresh)
 
   fn headOption: T+ = _map.headOption.map(_[0])
   fn last: T = _map.last[0]
 
+  // The same with this value at the end, unless it is there already.
   fn append(value: T): OrderedSet[T] = if (contains(value)) this else OrderedSet(_map.updated(value, true))
+  // The same without this value.
   fn removed(value: T): OrderedSet[T] = OrderedSet(_map.removed(value))
 
+  // The values of both. New ones go to the end.
   fn +(other: _Items[T]): OrderedSet[T] = {
     mt result = this
     for (value : other._array) result = result.append(value)
     result
   }
 
+  // The values that are in both, in the order from here.
   fn intersect(other: _Items[T]): OrderedSet[T] = {
     vl set = _setOf(other._array)
     filter(value => set.contains(value))
   }
 
+  // Without the values of the other one.
   fn diff(other: _Items[T]): OrderedSet[T] = {
     mt result = this
     for (value : other._array) result = result.removed(value)
     result
   }
 
+  // Whether the other one has all values of this set.
   fn isSubsetOf(other: _Items[T]): Bool = {
     vl set = _setOf(other._array)
     forall(value => set.contains(value))
@@ -48,6 +55,7 @@ record OrderedSet[T](_map: OrderedMap[T, Bool] = OrderedMap[T, Bool]()) extends 
   fn drop(count: Int): OrderedSet[T] = OrderedSet(_map.drop(count))
 
   object {
+    // Makes one from the elements of a collection, each of them once.
     fn from[T](values: _Items[T]): OrderedSet[T] = OrderedSet[T]() + values
   }
 }

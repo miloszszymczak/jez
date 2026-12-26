@@ -1,0 +1,322 @@
+// What the pages say about the parts of the library that the compiler makes itself, and the texts at the top of its
+// packages. `ApiSite.scala` reads this. Nobody compiles it, so types such as `Column` don't have to exist.
+// === 
+// Everything that needs no import: the basic types, collections, datasets, and what runs at the same time.
+//
+// The basic types are `Int`, `Long`, `Double`, `Bool`, `Char` and `String`, the smaller and unsigned numbers `Byte`,
+// `SByte`, `Short`, `UShort`, `UInt`, `ULong`, `Half` and `Float`, and `Unit`, which stands for no value. A function
+// is written as `Int => String`, a tuple as `(Int, String)`, and a value that can be missing as `Int+`.
+
+// Shows a value on a line of its own.
+fn print[T](value: T): Unit = _native
+// Shows a value without a line end behind it.
+fn printch[T](value: T): Unit = _native
+// Creates an object of a class with `@service`, and everything that it needs. `values` are used as they are. The
+// [guide](/jez/language/services/) has the rules.
+fn inject[T](values: Service*): T = _native
+
+// In a function with `@test`: tells what has to be true. If it isn't, `jez test` shows the values on both sides.
+fn check(condition: Bool): Unit = _native
+// In a function with `@test`: what the test starts from. The sections after it can use what it defines.
+fn given(text: String = "", section: => Unit): Unit = _native
+// In a function with `@test`: what happens.
+fn when(text: String = "", section: => Unit): Unit = _native
+// In a function with `@test`: what has to be true then. Each line that is a `Bool` is a check of its own.
+fn then(text: String = "", section: => Unit): Unit = _native
+
+// In `sorted`, `top` and `orderBy`: turns the order of a column around.
+fn desc(column: Column): Column = _native
+
+// In `agg`: how many rows there are.
+fn count(): Int = _native
+// In `agg`: all values of a column added up.
+fn sum(column: Column): Column = _native
+// In `agg`: the smallest value of a column.
+fn min(column: Column): Column = _native
+// In `agg`: the largest value of a column.
+fn max(column: Column): Column = _native
+// In `agg`: the mean of a column.
+fn avg(column: Column): Column = _native
+// In `agg`: how many different values a column has.
+fn countDistinct(column: Column): Column = _native
+// In `agg` of a dataset: the value in the first row.
+fn first(column: Column): Column = _native
+// In `agg` of a dataset: the value in the last row.
+fn last(column: Column): Column = _native
+// In `agg` of a dataset: about how many different values a column has, in little memory.
+fn approxCountDistinct(column: Column): Long = _native
+// In `agg` of a dataset: about the value below which this part of all values lies, such as 0.5 for the median.
+fn approxQuantile(column: Column, part: Double): Column = _native
+// In `agg` of a dataset: the most frequent values with their counts, which can be a bit too high.
+fn approxTop(column: Column, count: Int): Vector[(Column, Long)] = _native
+
+// With `over` in `map` of a dataset: the number of the row in its window, from 1 on.
+fn rowNumber(): Int = _native
+// With `over` in `map` of a dataset: the same as `rowNumber`, but rows that are equal in the order have the same number.
+fn rank(): Int = _native
+// With `over` in `map` of a dataset: the value in the row before, or `None` in the first one.
+fn lag(column: Column): Column+ = _native
+// With `over` in `map` of a dataset: the value in the row behind, or `None` in the last one.
+fn lead(column: Column): Column+ = _native
+
+extension [T](value: T) {
+  // The text that `print` shows. A type can have its own.
+  fn toString: String = _native
+  // For a record: the same with some other fields, as in `person.copy(age = 30)` or `person.copy(address.city = "Warsaw")`.
+  fn copy(fields: Field*): T = _native
+}
+
+extension [T: _Number](number: T) {
+  // The number as another type. A decimal loses its fraction.
+  fn toInt: Int = _native
+  // The number as another type. A decimal loses its fraction.
+  fn toLong: Long = _native
+  // The number as another type. A decimal loses its fraction.
+  fn toByte: Byte = _native
+  // The number as another type. A decimal loses its fraction.
+  fn toSByte: SByte = _native
+  // The number as another type. A decimal loses its fraction.
+  fn toShort: Short = _native
+  // The number as another type. A decimal loses its fraction.
+  fn toUShort: UShort = _native
+  // The number as another type. A decimal loses its fraction.
+  fn toUInt: UInt = _native
+  // The number as another type. A decimal loses its fraction.
+  fn toULong: ULong = _native
+  // The closest number of 16 bits, which is only for storing.
+  fn toHalf: Half = _native
+  // The closest number of 32 bits.
+  fn toFloat: Float = _native
+  // The closest number of 64 bits.
+  fn toDouble: Double = _native
+  // The number as a `Decimal`.
+  fn toDecimal: Decimal = _native
+}
+
+class _Text {
+  // How many characters there are.
+  fn size: Int = _native
+}
+
+class _Character {
+  // The number of the character in Unicode.
+  fn toInt: Int = _native
+}
+
+class Array[T] {
+  object {
+    // An array of this size. `value` is evaluated again for each element.
+    fn fill[T](size: Int, value: => T): Array[T] = _native
+    // An array of this size, for which `f` gives the element at each index.
+    fn tabulate[T](size: Int, f: Int => T): Array[T] = _native
+  }
+}
+
+trait _Collection[out T] {
+  // Spreads the next step over all processor cores: `map`, `filter`, `flatMap`, `reduce`, `sum`, `count` or `foreach`.
+  fn parallel: Parallel[T] = _native
+}
+
+class Dataset[T] {
+  // The rows for which a condition is true.
+  fn filter(condition: Bool): Dataset[T] = _native
+  // The same as `filter`.
+  fn where(condition: Bool): Dataset[T] = _native
+  // Another value for each row, such as `name`, `(name, age / 10 as decade)` or a record.
+  fn map[B](value: B): Dataset[B] = _native
+  // The rows by the values of one or more columns.
+  fn groupBy[K](columns: K*): Groups[K, T] = _native
+  // The rows in the order of one or more columns. Equal rows stay as they are.
+  fn sorted(columns: Column*): Dataset[T] = _native
+  // The same as `sorted` and `take`, but it only keeps the rows that it needs.
+  fn top(count: Int, columns: Column*): Dataset[T] = _native
+  // Pairs of the rows of both that belong together: `people.join(orders, _.id == _.personId)`.
+  fn join[B](other: Dataset[B], condition: (T, B) => Bool): Dataset[(T, B)] = _native
+  // The same as `join`, but rows without a partner stay, with `None` next to them.
+  fn leftJoin[B](other: Dataset[B], condition: (T, B) => Bool): Dataset[(T, B+)] = _native
+  // One row from all rows, such as `(count(), max(age))`. There is none if there are no rows.
+  fn agg[R](values: R*): Dataset[R] = _native
+  // Rows that are pairs, as a `Map`. After `groupBy` and `agg`, each row by its group.
+  fn toMap[K, V]: Map[K, V] = _native
+  // Writes a file in CSV, with a column for each field.
+  fn writeCsv(path: String, delimiter: String = ",", header: Bool = true, nullValue: String = ""): Result[Unit, Error] = _native
+  // Writes a file with each row as JSON on a line.
+  fn writeJsonl(path: String): Result[Unit, Error] = _native
+  // Writes a file in Avro. This needs `import avro.*`.
+  fn writeAvro(path: String, codec: AvroCodec = AvroCodec.Deflate, schema: AvroSchema+ = None): Result[Unit, Error] = _native
+
+  object {
+    // Reads a file in CSV, whose first line has the names of the fields. A `*` in the path stands for any characters.
+    // With `inChunks = true`, the result is a `ChunkedDataset`.
+    fn readCsv[T](
+      path: String,
+      delimiter: String = ",",
+      header: Bool = true,
+      nullValue: String = "",
+      ignoreInvalidRows: Bool = false,
+      inChunks: Bool = false
+    ): Result[Dataset[T], Error] = _native
+    // Reads a file with a value in JSON on each line. The path and `inChunks` are as for `readCsv`.
+    fn readJsonl[T](path: String, strict: Bool = false, ignoreInvalidRows: Bool = false, inChunks: Bool = false): Result[Dataset[T], Error] = _native
+    // Reads a file in Avro. This needs `import avro.*`. The path and `inChunks` are as for `readCsv`.
+    fn readAvro[T](path: String, inChunks: Bool = false): Result[Dataset[T], Error] = _native
+  }
+}
+
+class _Grouped[K, T] {
+  // A row for each group, with these values. `as` gives one a name: `agg(shop, sum(price) as total)`.
+  fn agg[R](values: R*): Dataset[R] = _native
+}
+
+class ChunkedDataset[T] {
+  // The rows for which a condition is true.
+  fn filter(condition: Bool): ChunkedDataset[T] = _native
+  // The same as `filter`.
+  fn where(condition: Bool): ChunkedDataset[T] = _native
+  // Another value for each row.
+  fn map[B](value: B): ChunkedDataset[B] = _native
+  // The rows by the values of one or more columns.
+  fn groupBy[K](columns: K*): ChunkedGroups[K, T] = _native
+  // The first rows in the order of one or more columns, up to this many.
+  fn top(count: Int, columns: Column*): Result[Dataset[T], Error] = _native
+  // Pairs of the rows of both that belong together. The other one has to fit in memory.
+  fn join[B](other: Dataset[B], condition: (T, B) => Bool): ChunkedDataset[(T, B)] = _native
+  // The same as `join`, but rows without a partner stay, with `None` next to them.
+  fn leftJoin[B](other: Dataset[B], condition: (T, B) => Bool): ChunkedDataset[(T, B+)] = _native
+  // One row from all rows.
+  fn agg[R](values: R*): Result[Dataset[R], Error] = _native
+  // The same as for a `Dataset`.
+  fn writeCsv(path: String, delimiter: String = ",", header: Bool = true, nullValue: String = ""): Result[Unit, Error] = _native
+  // The same as for a `Dataset`.
+  fn writeJsonl(path: String): Result[Unit, Error] = _native
+  // The same as for a `Dataset`.
+  fn writeAvro(path: String, codec: AvroCodec = AvroCodec.Deflate, schema: AvroSchema+ = None): Result[Unit, Error] = _native
+}
+
+class _ChunkedGroups[K, T] {
+  // A row for each group, with these values.
+  fn agg[R](values: R*): Result[Dataset[R], Error] = _native
+}
+
+// Which other rows a row of a dataset looks at. `sum(price).over(window)` in `map` uses one.
+class Window {
+  // The same window with the rows in the order of these columns.
+  fn orderBy(columns: Column*): Window = _native
+
+  object {
+    // The rows with the same values in these columns.
+    fn partitionBy(columns: Column*): Window = _native
+    // All rows, in the order of these columns.
+    fn orderBy(columns: Column*): Window = _native
+  }
+}
+// === jez.collections
+// Collections for special purposes. The [guide](/jez/library/more-collections/) helps to choose one. Those that begin
+// with `Mt` can be changed. The others stay as they are, and give a new one with the change.
+
+// === jez.graph
+// Graphs, and what is usually asked about them: the shortest way, an order for tasks, groups that belong together.
+// The [guide](/jez/library/graphs/) has examples.
+
+// === jez.hocon
+// Reads configuration files in HOCON, and changes them without losing their comments. The [guide](/jez/library/hocon/)
+// has examples.
+
+// === jez.http
+// Servers and clients for HTTP, with JSON, streams, server-sent events and WebSockets. The [guide](/jez/library/http/)
+// has examples.
+
+// === jez.io
+// Reads and writes files. The [guide](/jez/library/files/) has examples.
+
+// === jez.json
+// Values of the program as JSON and back, JSON without a type, paths, schemas, and texts that are too large to keep.
+// The [guide](/jez/library/json/) has examples.
+
+// === jez.math
+// Functions for numbers. The [guide](/jez/library/random-math/) has examples. A function without a result for its
+// argument, such as `sqrt(-1.0)`, stops the program.
+
+// === jez.math.precise
+// The functions of `jez.math` that are not exact in every programming language. Here, each result is the `Double` or
+// `Float` that is closest to the exact one, so it is the same on every system. `jez.math` uses them too, apart from
+// `tan` of a `Double`.
+
+// === jez.math.vector
+// Functions for whole arrays, which calculate several numbers at once. A result can differ from the closest one in the
+// last digit, but is the same on every system.
+
+// === jez.net
+// Connections over TCP and TLS. Most programs use [`jez.http`](/jez/api/jez.http/) instead. The
+// [guide](/jez/library/network/) has examples.
+
+// === jez.random
+// Random numbers and choices. The [guide](/jez/library/random-math/) has examples. The numbers come from ChaCha8.
+
+// === jez.sketches
+// Estimates in little memory, for more values than fit in it. Two sketches of the same size can be joined with `+`. The
+// [guide](/jez/library/sketches/) has examples.
+
+// === jez.sql
+// Queries, their results and transactions, the same for all databases. The packages [`postgres`](/jez/api/postgres/),
+// [`sqlite`](/jez/api/sqlite/) and [`mysql`](/jez/api/mysql/) connect to one. The [guide](/jez/library/sql/) has examples.
+
+trait _Runnable[T] {
+  // Only the rows for which a condition is true.
+  fn where(condition: Bool): Query[T] = _native
+  // The same as `where`.
+  fn filter(condition: Bool): Query[T] = _native
+  // Other columns, such as `(name, age)`, or a record.
+  fn map[B](value: B): Query[B] = _native
+  // The order of the rows. `desc(age)` turns the one of a column around.
+  fn orderBy(columns: Column*): Query[T] = _native
+  // The rows by the values of one or more columns.
+  fn groupBy[K](columns: K*): QueryGroups[K, T] = _native
+  // One row from all rows, such as `(count(), max(age))`.
+  fn agg[R](values: R*): Query[R] = _native
+  // Pairs of the rows of both that belong together: `db.from[User].join(db.from[Order], _.id == _.userId)`.
+  fn join[B](other: Query[B], condition: (T, B) => Bool): Query[(T, B)] = _native
+  // The same as `join`, but rows without a partner stay, with `None` next to them.
+  fn leftJoin[B](other: Query[B], condition: (T, B) => Bool): Query[(T, B+)] = _native
+  // The first rows, up to this many.
+  fn take(count: Int): Query[T] = _native
+  // All but the first rows, of which this many are left out.
+  fn drop(count: Int): Query[T] = _native
+  // Each row only once.
+  fn distinct(): Query[T] = _native
+}
+
+class Table[T] {
+  // Changes columns of these rows, as in `update(age = age + 1)`, and gives back how many rows there were.
+  fn update(columns: Column*): Result[Long, SqlError] = _native
+}
+
+class QueryGroups[K, T] {
+  // A row for each group, with these values. `as` gives one a name: `agg(city, count() as people)`.
+  fn agg[R](values: R*): Query[R] = _native
+}
+// === jez.stream
+// Values that arrive over time, such as the parts of a file from a server, with steps as for collections. The
+// [guide](/jez/library/streams/) has examples.
+
+// === jez.time
+// Dates, times, lengths of time and time zones. The [guide](/jez/library/time/) has examples, and lists the letters for
+// patterns.
+
+// === jez.yaml
+// Reads YAML, and changes it without losing its comments. The [guide](/jez/library/yaml/) has examples.
+
+// === avro
+// Reads and writes Avro. `jez add avro` adds this package to a project. The [guide](/jez/library/avro/) has examples.
+
+// === mysql
+// Connects to MySQL from version 8.0 on and to MariaDB from 10.5 on. `jez add mysql` adds this package to a project. The
+// [guide](/jez/library/sqlite-mysql/) has examples, and [`jez.sql`](/jez/api/jez.sql/) has the queries.
+
+// === postgres
+// Connects to PostgreSQL from version 14 on. `jez add postgres` adds this package to a project. The
+// [guide](/jez/library/sql/) has examples, and [`jez.sql`](/jez/api/jez.sql/) has the queries.
+
+// === sqlite
+// Databases in a file or in memory. `jez add sqlite` adds this package to a project. The
+// [guide](/jez/library/sqlite-mysql/) has examples, and [`jez.sql`](/jez/api/jez.sql/) has the queries.

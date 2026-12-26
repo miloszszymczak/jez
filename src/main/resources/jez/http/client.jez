@@ -21,14 +21,18 @@ class Client(
   // Connections with HTTP/2, which several requests use at once.
   vl _shared = Shared._create(MtVector[_Open]())
 
-  // These give an error for an answer with a status from 400 on.
+  // Asks for something. 'query' goes behind the '?' of the address. As for 'delete', 'post', 'put'
+  // and 'patch', an answer with a status from 400 on is an error.
   fn get(path: String, query: Vector[(String, String)] = Vector(_room[(String, String)](0)), headers: Headers = Headers._create()): Result[Response, HttpError] =
     _ask(Request("GET", _withQuery(path, query), headers))
+  // Asks the server to delete something.
   fn delete(path: String, query: Vector[(String, String)] = Vector(_room[(String, String)](0)), headers: Headers = Headers._create()): Result[Response, HttpError] =
     _ask(Request("DELETE", _withQuery(path, query), headers))
-  // The body is sent as JSON. 'send' takes any other.
+  // Sends a value as JSON. 'send' takes any other body.
   fn post[T: _Written](path: String, body: T, headers: Headers = Headers._create()): Result[Response, HttpError] = _ask(_jsonRequest("POST", path, body, headers))
+  // Sends a value as JSON, which replaces what is there.
   fn put[T: _Written](path: String, body: T, headers: Headers = Headers._create()): Result[Response, HttpError] = _ask(_jsonRequest("PUT", path, body, headers))
+  // Sends changes as JSON.
   fn patch[T: _Written](path: String, body: T, headers: Headers = Headers._create()): Result[Response, HttpError] = _ask(_jsonRequest("PATCH", path, body, headers))
 
   fn _ask(request: Request): Result[Response, HttpError] = {
@@ -286,7 +290,8 @@ class Client(
 }
 
 extension (result: Result[Response, HttpError]) {
-  // 'client.get("/users/7").json[User]()'
+  // The body of an answer from JSON, or the error of the request:
+  // 'client.get("/users/7").json[User]()'.
   fn json[T: _Readable](strict: Bool = false): Result[T, HttpError] = result match {
     case Ok(response) => response.json[T](strict)
     case Err(e)       => Err(e)

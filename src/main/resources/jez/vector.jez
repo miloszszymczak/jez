@@ -2,43 +2,50 @@
 // instructions of the processor. They are in 'vector.c' and 'math.c'. A result can
 // differ from the closest one in the last digit, but is the same on every system.
 
+// The square root of each number.
 fn sqrt[T: _Decimal](numbers: Array[T]): Array[T] = {
   vl results = _sameSize(numbers)
   _check("sqrt", numbers, _vector_sqrt(numbers, results))
   results
 }
 
+// 'e' to the power of each number.
 fn exp[T: _Decimal](numbers: Array[T]): Array[T] = {
   vl results = _sameSize(numbers)
   _check("exp", numbers, _vector_exp(numbers, results))
   results
 }
 
+// The natural logarithm of each number.
 fn log[T: _Decimal](numbers: Array[T]): Array[T] = {
   vl results = _sameSize(numbers)
   _check("log", numbers, _vector_log(numbers, results))
   results
 }
 
+// The sine of each number.
 fn sin[T: _Decimal](numbers: Array[T]): Array[T] = {
   vl results = _sameSize(numbers)
   _check("sin", numbers, _vector_sin(numbers, results))
   results
 }
 
+// The cosine of each number.
 fn cos[T: _Decimal](numbers: Array[T]): Array[T] = {
   vl results = _sameSize(numbers)
   _check("cos", numbers, _vector_cos(numbers, results))
   results
 }
 
+// The hyperbolic tangent of each number.
 fn tanh[T: _Decimal](numbers: Array[T]): Array[T] = {
   vl results = _sameSize(numbers)
   _check("tanh", numbers, _vector_tanh(numbers, results))
   results
 }
 
-// Adds the numbers in another order than 'numbers.sum', which is faster.
+// The sum of all numbers. It adds them in another order than 'numbers.sum', which is faster and can
+// change the last digits.
 fn sum[T: _Decimal](numbers: Array[T]): T = _convert[T](_math_sum(numbers))
 
 // The sum of the products of the elements with the same index.
@@ -49,6 +56,7 @@ fn dot[T: _Decimal](a: Array[T], b: Array[T]): T = {
 
 // 'Half' only stores numbers, so these calculate with 'Float'.
 
+// Each 'Half' as a 'Float', which has the same value.
 fn toFloats(numbers: Array[Half]): Array[Float] = {
   vl results = _roomFor[Float](numbers.size)
   _math_from_halves(numbers, results)
@@ -62,8 +70,10 @@ fn toHalves(numbers: Array[Float]): Array[Half] = {
   results
 }
 
+// The sum of all numbers, calculated with 'Float'.
 fn sumHalves(numbers: Array[Half]): Float = _math_half_sum(numbers)
 
+// The sum of the products of the elements with the same index, calculated with 'Float'.
 fn dotHalves(a: Array[Half], b: Array[Half]): Float = {
   if (a.size != b.size) _stop("'dotHalves' needs arrays of the same size, but got ${a.size} and ${b.size}")
   _math_half_dot(a, b)

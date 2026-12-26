@@ -6,6 +6,7 @@ import jez.net.*
 import jez.stream.{Stream, _Next, _Item, _Over}
 import jez.time.*
 
+// A message over a 'WebSocket', which is a text or bytes.
 enum Message {
   case Text(text: String)
   case Binary(bytes: Bytes)
@@ -24,22 +25,26 @@ class WebSocket(vl request: Request, vl protocol: String, vl _core: _SocketCore,
     vl socket = this
     Stream(() => () => socket._core._receive())
   }
-  // The same for those who only expect texts. Other messages are an error.
+  // The same as 'messages' for those who only expect texts. Other messages are an error.
   fn texts: Stream[String] = messages.tryMap(message => message match {
     case Text(text) => Ok(text)
     case Binary(_)  => Err(HttpError(400, "the message is not a text"))
   })
-  // Reads each message as JSON.
+  // The same as 'texts', with each of them read as JSON.
   fn jsonMessages[T: _Readable](): Stream[T] = texts.tryMap(text => Json.read[T](text) match {
     case Ok(value) => Ok(value)
     case Err(e)    => Err(HttpError(400, e.message))
   })
 
-  // These wait if the other side is slower than this one. They give back whether the connection is still open.
+  // Sends a text, and waits if the other side is slow. Gives back whether the connection is still
+  // open.
   fn send(text: String): Bool = _core._send(1, text.toBytes)
+  // The same as 'send' for bytes.
   fn sendBytes(bytes: Bytes): Bool = _core._send(2, bytes)
+  // The same as 'send' for a value as JSON.
   fn sendJson[T: _Written](value: T): Bool = _core._send(1, value.toJsonBytes)
 
+  // Whether neither side has closed the connection yet.
   fn isOpen: Bool = _core.state.use { s => !s.isClosing && !s.isOver }
   // What the other side has said when it closed the connection.
   fn closing: Closing+ = _core.state.use { s => s.closing }

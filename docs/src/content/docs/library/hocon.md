@@ -191,3 +191,7 @@ Compared with Lightbend's library for Java:
 - `a = {q = 1, r = ${a.q}}` followed by `a = ${a} {q = 2}` gives `r` the last value of `q`, 2. The library gives 1.
 - Values that lead back to themselves in several steps can give another result, or be a mistake in only one of the two.
 - Several hundred `+=` for the same key are a mistake, because more than 1000 references would lead to each other.
+
+## All functions
+
+The API has everything about [`jez.hocon`](/jez/api/jez.hocon/).

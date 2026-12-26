@@ -1,5 +1,6 @@
 // The package 'jez.json': reading and writing JSON piece by piece, for texts that are too large to keep.
 
+// A piece of a text, as 'reader.next()' gives them.
 enum JsonPart {
   case ObjectStart
   case ObjectEnd
@@ -17,6 +18,8 @@ class _Level(vl isList: Bool) {
 }
 
 // '_more' gives the next bytes, and none at the end.
+
+// Reads JSON piece by piece, for texts that are too large to keep.
 class JsonReader(_more: () => Result[Bytes, Error], _depth: Int) {
   private mt bytes: Array[Byte] = _fullBytes(0)
   private mt at: Int = 0
@@ -31,6 +34,7 @@ class JsonReader(_more: () => Result[Bytes, Error], _depth: Int) {
   private vl reader: Array[Byte] = _fullBytes(_json_size())
 
   object {
+    // Reads a text.
     fn of(text: String, depth: Int = 128): JsonReader = {
       mt isDone = _Cell(0)
       JsonReader(() => {
@@ -39,6 +43,7 @@ class JsonReader(_more: () => Result[Bytes, Error], _depth: Int) {
       }, depth)
     }
 
+    // Reads a file, which it takes in parts.
     fn file(path: String, depth: Int = 128): Result[JsonReader, Error] = {
       vl source = Array.fill(5, 0L)
       vl problem = _file_open(path, false, source)
@@ -476,7 +481,9 @@ class JsonWriter(_write: Array[String] => String, _finish: Bool => String, _limi
     }, _ => "", 65536)
   }
 
+  // Starts an object, which 'end' ends.
   fn beginObject(): Unit = begin(false)
+  // Starts a list, which 'end' ends.
   fn beginList(): Unit = begin(true)
 
   // Ends the object or the list that was begun last.
@@ -489,6 +496,7 @@ class JsonWriter(_write: Array[String] => String, _finish: Bool => String, _limi
     state = if (levels.size == 0) 3 else 1
   }
 
+  // Writes a key of the object. The next call gives its value.
   fn key(name: String): Unit = {
     if (levels.size == 0 || _get(levels, levels.size - 1)) _stop("the key '$name' needs an object around it")
     if (state == 2) _stop("a key needs a value before the next key")
@@ -498,6 +506,7 @@ class JsonWriter(_write: Array[String] => String, _finish: Bool => String, _limi
     state = 2
   }
 
+  // Writes a value of any type that has a form in JSON.
   fn value[T: _Written](value: T, nulls: Bool = false): Unit = {
     vl comma = before()
     _json_start()
@@ -513,6 +522,7 @@ class JsonWriter(_write: Array[String] => String, _finish: Bool => String, _limi
     this.value(value, nulls)
   }
 
+  // The text so far, for a writer from 'inMemory'. It has to be complete.
   fn text: String = {
     if (_limit != 2147483647) _stop("only a writer made with 'JsonWriter.inMemory()' has the text")
     checkEnd()

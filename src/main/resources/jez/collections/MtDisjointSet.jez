@@ -1,6 +1,7 @@
 // A part of the package 'jez.collections'.
 
-// Elements in groups that can be joined.
+// Elements in groups that can be joined. It quickly says whether two elements are in the same
+// group.
 class MtDisjointSet[T]() extends _Collection[T], _Keyed[T], _Changeable {
   private mt _table = _newTable[T, Unit](0)
   // Each entry points to its parent, or holds the negative size of its group.
@@ -13,6 +14,7 @@ class MtDisjointSet[T]() extends _Collection[T], _Keyed[T], _Changeable {
   fn _toArray: Array[T] = _table._keys
   fn _fresh: Array[T] = _copy(_table._keys)
   fn contains(value: T): Bool = _table._find(value) >= 0
+  // How many groups there are.
   fn groupCount: Int = _groupCount
 
   private fn _disjointIndex(value: T): Int = {
@@ -41,8 +43,11 @@ class MtDisjointSet[T]() extends _Collection[T], _Keyed[T], _Changeable {
     root
   }
 
+  // Puts an element into a group of its own, if it isn't there yet.
   fn add(value: T): Unit = { _disjointIndex(value); () }
 
+  // Joins the groups of two elements, which can be new. The result says whether they were in
+  // different ones.
   fn union(a: T, b: T): Bool = {
     vl first = _disjointRoot(_disjointIndex(a))
     vl second = _disjointRoot(_disjointIndex(b))
@@ -58,6 +63,7 @@ class MtDisjointSet[T]() extends _Collection[T], _Keyed[T], _Changeable {
     }
   }
 
+  // Whether two elements are in the same group.
   fn connected(a: T, b: T): Bool = {
     if (a == b) true
     else {
@@ -67,11 +73,14 @@ class MtDisjointSet[T]() extends _Collection[T], _Keyed[T], _Changeable {
     }
   }
 
+  // The element that stands for the group of this one. All elements of a group have the same one,
+  // until it is joined with another group.
   fn representative(value: T): T = {
     vl index = _table._find(value)
     if (index < 0) value else _get(_table._keys, _disjointRoot(index))
   }
 
+  // How many elements are in the group of this one. It is 1 for an element that isn't there.
   fn groupSize(value: T): Int = {
     vl index = _table._find(value)
     if (index < 0) 1
@@ -81,6 +90,7 @@ class MtDisjointSet[T]() extends _Collection[T], _Keyed[T], _Changeable {
     }
   }
 
+  // The elements of each group.
   fn groups: Vector[Vector[T]] = {
     vl positions = Array.fill(size, -1)
     mt groups = _room[MtVector[T]](groupCount)
@@ -97,6 +107,7 @@ class MtDisjointSet[T]() extends _Collection[T], _Keyed[T], _Changeable {
     Vector(Array.tabulate(groups.size) { i => Vector(_get(groups, i)._items) })
   }
 
+  // Takes out all elements.
   fn clear(): Unit = {
     _table = _newTable[T, Unit](0)
     _parents = _room[Int](0)
@@ -104,6 +115,7 @@ class MtDisjointSet[T]() extends _Collection[T], _Keyed[T], _Changeable {
   }
 
   object {
+    // Puts each element of a collection into a group of its own.
     fn from[T](values: _Items[T]): MtDisjointSet[T] = {
       vl result = MtDisjointSet[T]()
       for (value : values._array) result.add(value)

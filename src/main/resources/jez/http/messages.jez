@@ -32,12 +32,14 @@ record Headers(_pairs: Array[(String, String)]) extends _Collection[(String, Str
   fn _fresh: Array[(String, String)] = _copy(_pairs)
   fn _write(name: String): Unit = _writePairs(_pairs, name, ": ")
 
-  // The first one with this name.
+  // The value of the first one with this name.
   fn get(name: String): String+ = {
     vl index = _indexOf(name)
     if (index < 0) None else Some(_get(_pairs, index)[1])
   }
+  // All with this name.
   fn all(name: String): Vector[String] = Vector(for (pair : _pairs if _http_same_name(pair[0], name)) yield pair[1])
+  // Whether there is one with this name.
   fn contains(name: String): Bool = _indexOf(name) >= 0
 
   // What the body is, such as 'text/html', without what stands behind it.
@@ -49,7 +51,7 @@ record Headers(_pairs: Array[(String, String)]) extends _Collection[(String, Str
     if (i == _pairs.size) -1 else i
   }
 
-  // One more, also if there is one with this name.
+  // The same with one more, also if there is one with this name.
   fn add(name: String, value: String): Headers = {
     vl pair = _header(name, value)
     vl old = _pairs
@@ -58,9 +60,11 @@ record Headers(_pairs: Array[(String, String)]) extends _Collection[(String, Str
     Headers(pairs)
   }
 
-  // The only one with this name.
+  // The same with this one instead of all others with this name.
   fn updated(name: String, value: String): Headers = (if (contains(name)) removed(name) else this).add(name, value)
+  // The same without those with this name.
   fn removed(name: String): Headers = Headers(for (pair : _pairs if !_http_same_name(pair[0], name)) yield pair)
+  // The headers of both, also those with the same name.
   fn +(other: Headers): Headers = {
     mt result = this
     for (pair : other._pairs) result = result.add(pair[0], pair[1])
@@ -84,9 +88,9 @@ private fn _header(name: String, value: String): (String, String) = {
   (name, _http_value(value))
 }
 
-// 'target' is the address without the host, such as '/users?name=Anna'.
-// 'params' has the parts of the path that a route of a 'Server' has a name for. 'notes'
-// is what steps around a route have found out, and 'remote' is the address of the client.
+// What a client asks a server. 'target' is the address without the host, such as
+// '/users?name=Anna'. 'params' has the parts of the path that a route of a 'Server' has a name for.
+// 'notes' is what steps around a route have found out, and 'remote' is the address of the client.
 record Request(
   method: String,
   target: String,
@@ -131,8 +135,10 @@ record Request(
         }
     }
   }
+  // What a step around the route has found out, such as '"user"' after 'basicAuth'.
   fn note(name: String): String+ = notes.get(name)
-  // For the rest of the way. Only the program itself can make notes, so they can say who the user is.
+  // The same with a note for the rest of the way. Only the program itself can make notes, so they
+  // can say who the user is.
   fn withNote(name: String, value: String): Request = Request(method, target, headers, body, params, notes.updated(name, value), remote, _parts)
 
   // All behind the '?', as it was sent.
@@ -145,6 +151,7 @@ record Request(
       }
     case None => ""
   }
+  // All names and values behind the '?'.
   fn queries: Vector[(String, String)] = {
     vl text = queryText
     if (text.isEmpty) Vector(_room[(String, String)](0)) else for (part : text.split("&") if !part.isEmpty) yield part.indexOf("=") match {
@@ -152,9 +159,10 @@ record Request(
       case None        => (_http_decode(part, true), "")
     }
   }
-  // The first value with this name.
+  // The first value behind the '?' with this name.
   fn query(name: String): String+ = queries.find(pair => pair[0] == name).map(pair => pair[1])
 
+  // The value of a cookie that the client has sent.
   fn cookie(name: String): String+ = {
     mt result: String+ = None
     for (header : headers.all("Cookie"), part : header.split(";")) part.indexOf("=") match {
@@ -164,6 +172,7 @@ record Request(
     result
   }
 
+  // The body as a text, or an error if it isn't UTF-8.
   fn text: Result[String, Error] = body.toText
 
   // The fields of a form in the body, without files. A page of a stranger can send
@@ -189,24 +198,27 @@ record Request(
     else Err(HttpError(415, "the body needs the 'Content-Type' application/jsonl"))
 
   object {
-    // Requests with forms, for 'client.send'.
+    // A request with the fields of a form, for 'client.send'.
     fn ofForm(path: String, fields: (String, String)*): Request =
       Request("POST", path, Headers._create("Content-Type" -> "application/x-www-form-urlencoded"), Url.query(fields*).toBytes)
+    // A request with the parts of a form, which can be files.
     fn ofParts(path: String, parts: FormPart*): Request = _partsRequest(path, parts)
     // Sends the body while the stream gives it. If the client has to follow a redirect, it reads the stream again.
     fn ofStream(method: String, path: String, stream: Stream[Bytes], kind: String = "application/octet-stream"): Request =
       Request(method, path, Headers._create("Content-Type" -> kind), _parts = Some(_Parts(stream)))
-    // A value as JSON on each line.
+    // A request whose body has a value of the stream as JSON on each line.
     fn ofJsonStream[T: _Written](method: String, path: String, stream: Stream[T]): Request =
       ofStream(method, path, stream.map(value => _jsonLines(Vector(_only(value)))), "application/jsonl")
   }
 }
 
+// What a server answers. 'Response(204)' is one without a body.
 record Response(status: Int, headers: Headers = Headers._create(), body: Bytes = Vector[Byte](), _stream: _Stream+ = None, _parts: _Parts+ = None) {
-  // The only header with this name.
+  // The same with this header instead of all others with this name.
   fn withHeader(name: String, value: String): Response = Response(status, headers.updated(name, value), body, _stream, _parts)
-  // Sends a cookie too, or tells the browser to forget one.
+  // The same with a cookie for the browser.
   fn withCookie(cookie: Cookie): Response = Response(status, headers.add("Set-Cookie", _cookieText(cookie)), body, _stream, _parts)
+  // The same, and tells the browser to forget a cookie.
   fn withoutCookie(name: String, path: String = "/"): Response = withCookie(Cookie(name, "", Some(Duration.zero), path))
   fn _write(name: String): Unit = {
     printch("Response($status, ")
@@ -216,9 +228,12 @@ record Response(status: Int, headers: Headers = Headers._create(), body: Bytes =
 
   // From 200 to 299.
   fn isSuccess: Bool = status >= 200 && status < 300
+  // The body as a text, or an error if it isn't UTF-8.
   fn text: Result[String, Error] = body.toText
+  // The body from JSON.
   fn json[T: _Readable](strict: Bool = false): Result[T, HttpError] =
     Json.readBytes[T](body, strict).mapErr(e => HttpError(502, "the answer is wrong: ${e.message}", Some(this)))
+  // The body with a value of JSON on each line.
   fn jsonLines[T: _Readable](): Result[Vector[T], HttpError] = _readJsonLines[T](body, 502)
 
   // The body in parts. After 'client.stream', they come from the server while something reads this.
@@ -232,13 +247,17 @@ record Response(status: Int, headers: Headers = Headers._create(), body: Bytes =
       case None => _partsOfBytes(body)
     }
   }
-  // A value of JSON from each line, and server-sent events.
+  // The values of a body that has one of JSON on each line, as they arrive.
   fn jsonStream[T: _Readable](): Stream[T] = _valuesIn[T](stream, 502)
+  // The server-sent events in the body, as they arrive.
   fn events: Stream[Event] = _eventsIn(stream)
 
   object {
+    // A value as JSON.
     fn ofJson[T: _Written](value: T, status: Int = 200): Response = Response(status, Headers._create("Content-Type" -> "application/json"), value.toJsonBytes)
+    // A text.
     fn ofText(text: String, status: Int = 200): Response = Response(status, Headers._create("Content-Type" -> "text/plain; charset=utf-8"), text.toBytes)
+    // A value as JSON on each line.
     fn ofJsonLines[T: _Written](values: Vector[T], status: Int = 200): Response = Response(status, Headers._create("Content-Type" -> "application/jsonl"), _jsonLines(values))
     // Server-sent events, for as long as 'work' goes on.
     fn events(work: EventSender => Unit): Response =
@@ -250,11 +269,12 @@ record Response(status: Int, headers: Headers = Headers._create(), body: Bytes =
     // and the answer ends with it.
     fn inParts(kind: String, work: Sender => Unit, status: Int = 200): Response =
       Response(status, Headers._create("Content-Type" -> kind), Vector[Byte](), Some(_Stream(work, -1L)))
-    // The same with a stream. If that ends with an error, the connection breaks off, so
+    // The same as 'inParts' for a stream. If that ends with an error, the connection breaks off, so
     // that the client doesn't take the part that it has for all of it.
     fn ofStream(stream: Stream[Bytes], kind: String = "application/octet-stream", status: Int = 200): Response = inParts(kind, out => _sendStream(stream, out), status)
-    // A value as JSON on each line.
+    // A value of the stream as JSON on each line.
     fn ofJsonStream[T: _Written](stream: Stream[T], status: Int = 200): Response = ofStream(stream.map(value => _jsonLines(Vector(_only(value)))), "application/jsonl", status)
+    // The events of a stream, as server-sent events.
     fn ofEvents(stream: Stream[Event]): Response = {
       vl start = events(out => ())
       Response(200, start.headers, start.body, Some(_Stream(out => _sendStream(stream.map(event => _eventText(event).toBytes), out), -1L)))
@@ -272,10 +292,13 @@ class Sender(vl _give: Bytes => Bool) {
   mt _sent = 0L
   // The answer isn't complete, although nothing more comes.
   mt _isBroken = false
+  // Whether the client was still there at the last call.
   fn isOpen: Bool = _isOpen
+  // Sends a text.
   fn send(text: String): Bool = sendBytes(text.toBytes)
   // A value as JSON on a line of its own, for 'application/jsonl'.
   fn sendJson[T: _Written](value: T): Bool = sendBytes(_jsonLines(Vector(_only(value))))
+  // Sends bytes.
   fn sendBytes(bytes: Bytes): Bool = {
     if (_isOpen) {
       _isOpen = _give(bytes)
@@ -287,13 +310,15 @@ class Sender(vl _give: Bytes => Bool) {
 
 // A complete address. 'host' is how the address says it, and 'name' is what to connect to.
 record Url(host: String, name: String, port: Int, target: String, isSecure: Bool = false) {
+  // The scheme, the host and the port, such as 'https://example.com:443'.
   fn origin: String = "${if (isSecure) "https" else "http"}://${name.toLowerCase}:$port"
 
   object {
     // For a part of a path or a query: writes all special characters with '%'.
     fn encode(text: String): String = _http_encode(text)
+    // Turns what 'encode' writes back into the text.
     fn decode(text: String): String = _http_decode(text, false)
-    // 'Url.query("name" -> "Anna")' is 'name=Anna'.
+    // The part behind the '?' of an address: 'Url.query("name" -> "Anna")' is 'name=Anna'.
     fn query(pairs: (String, String)*): String = pairs.map(pair => "${_http_encode(pair[0])}=${_http_encode(pair[1])}").join("&")
   }
 }

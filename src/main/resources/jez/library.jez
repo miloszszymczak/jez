@@ -6,13 +6,19 @@
 // which reads an element without checking the index. 'Library.scala' and
 // 'Operation' in 'jez/typed' say more.
 
+// What has an order, so that '<', 'sorted', 'min' and the like work with it. A type of a program
+// extends it as 'Ordered[ItsName]'.
 trait Ordered[in T] {
+  // Less than 0 if this comes before the other one, 0 if both are in the same place, and more than
+  // 0 otherwise.
   fn compare(other: T): Int
 }
 
-// What 'jez.math' works with. Only the basic types extend these.
+// A type parameter that stands for any number type.
 trait _Number
+// A type parameter that stands for a number type without fractions, such as 'Int' or 'Long'.
 trait _Integer
+// A type parameter that stands for 'Double' or 'Float'.
 trait _Decimal
 
 // Whether a decimal is not a number.
@@ -31,131 +37,160 @@ fn _answers[T](name: String, x: T, y: T, result: T): T = {
   result
 }
 
+// A value, or none. 'T+' is the short way to write 'Option[T]'.
 enum Option[out T] {
   case Some(value: T)
   case None
 
+  // Whether there is no value.
   fn isEmpty: Bool = this match {
     case Some(_) => false
     case None    => true
   }
 
+  // Whether there is a value.
   fn nonEmpty: Bool = !isEmpty
 
   // The compiler evaluates the argument of these three, and of 'getOrElse' and
   // 'orElse' on 'Result', only if there is no value. That is 'lazily' in 'Bodies.scala'.
+
+  // The value, or the other one if there is none. The argument is only evaluated then.
   fn getOrElse(other: T): T = this match {
     case Some(value) => value
     case None        => other
   }
 
+  // This if it has a value, or else the other one, which is only evaluated then.
   fn orElse(other: T+): T+ = this match {
     case Some(_) => this
     case None    => other
   }
 
+  // The value as 'Ok', or the error if there is none. The argument is only evaluated then.
   fn toResult[E](error: E): Result[T, E] = this match {
     case Some(value) => Ok(value)
     case None        => Err(error)
   }
 
+  // The result of 'f' for the value, if there is one.
   fn map[B](f: T => B): B+ = this match {
     case Some(value) => Some(f(value))
     case None        => None
   }
 
+  // The same as 'map' for an 'f' that may have no result itself.
   fn flatMap[B](f: T => B+): B+ = this match {
     case Some(value) => f(value)
     case None        => None
   }
 
+  // Keeps the value only if 'f' is true for it.
   fn filter(f: T => Bool): T+ = this match {
     case Some(value) => if (f(value)) this else None
     case None        => None
   }
 
+  // Calls 'f' with the value, if there is one.
   fn foreach(f: T => Unit): Unit = this match {
     case Some(value) => f(value)
     case None        => ()
   }
 
+  // Whether there is a value for which 'f' is true.
   fn exists(f: T => Bool): Bool = this match {
     case Some(value) => f(value)
     case None        => false
   }
 
+  // Whether 'f' is true for the value. It is also true if there is none.
   fn forall(f: T => Bool): Bool = this match {
     case Some(value) => f(value)
     case None        => true
   }
 
+  // Whether there is a value that equals this one.
   fn contains(value: T): Bool = this match {
     case Some(found) => found == value
     case None        => false
   }
 }
 
+// What went wrong. Records that extend it can stand in the 'Err' of a 'Result'.
 trait Error {
+  // What people read about it.
   fn message: String
 }
 
+// The value of something that worked, or the error if it didn't. A '?' behind it takes the value,
+// or leaves the function with the error.
 enum Result[out T, out E] {
   case Ok(value: T)
   case Err(error: E)
 
+  // Whether it worked.
   fn isOk: Bool = this match {
     case Ok(_)  => true
     case Err(_) => false
   }
 
+  // Whether it went wrong.
   fn isErr: Bool = !isOk
 
+  // The value, or the other one after an error. The argument is only evaluated then.
   fn getOrElse(other: T): T = this match {
     case Ok(value) => value
     case Err(_)    => other
   }
 
+  // This if it worked, or else the other one, which is only evaluated then.
   fn orElse(other: Result[T, E]): Result[T, E] = this match {
     case Ok(_)  => this
     case Err(_) => other
   }
 
+  // The value without the error.
   fn toOption: T+ = this match {
     case Ok(value) => Some(value)
     case Err(_)    => None
   }
 
+  // Changes the value with 'f', and leaves an error as it is.
   fn map[B](f: T => B): Result[B, E] = this match {
     case Ok(value)  => Ok(f(value))
     case Err(error) => Err(error)
   }
 
+  // The same as 'map' for an 'f' that can go wrong itself.
   fn flatMap[B](f: T => Result[B, E]): Result[B, E] = this match {
     case Ok(value)  => f(value)
     case Err(error) => Err(error)
   }
 
+  // Changes the error with 'f', and leaves a value as it is.
   fn mapErr[F](f: E => F): Result[T, F] = this match {
     case Ok(value)  => Ok(value)
     case Err(error) => Err(f(error))
   }
 
-  // These look at the value, and take an error for nothing.
+  // Calls 'f' with the value, and does nothing after an error.
   fn foreach(f: T => Unit): Unit = this match {
     case Ok(value) => f(value)
     case Err(_)    => ()
   }
 
+  // Whether it worked and 'f' is true for the value.
   fn exists(f: T => Bool): Bool = this match {
     case Ok(value) => f(value)
     case Err(_)    => false
   }
 
+  // Whether 'f' is true for the value. It is also true after an error.
   fn forall(f: T => Bool): Bool = this match {
     case Ok(value) => f(value)
     case Err(_)    => true
   }
 
+  // Whether it worked with a value that equals this one.
   fn contains(value: T): Bool = this match {
     case Ok(found) => found == value
     case Err(_)    => false
@@ -193,7 +228,12 @@ record _Items[out T](_array: Array[T])
 //
 // '_Same' is a 'Vector' for a type that can't be written with its elements. If
 // 'filter' or 'partition' should keep the type, it needs its own.
+
+// What all collections can do. A parameter of this type takes any of them. 'Same[B]' in a result
+// stands for the same kind of collection with other elements: a 'List' gives a 'List', and a
+// 'Vector' a 'Vector'. If that kind can't hold them, it is a 'Vector'.
 trait _Collection[out T] {
+  // How many elements there are.
   fn size: Int = {
     mt result = 0
     for (_ : this) result += 1
@@ -213,22 +253,28 @@ trait _Collection[out T] {
     result
   }
 
+  // Whether there are no elements.
   fn isEmpty: Bool = {
     mt result = true
     for (_ : this if _while(result)) result = false
     result
   }
 
+  // Whether there is at least one element.
   fn nonEmpty: Bool = !isEmpty
 
+  // Calls 'f' with each element.
   fn foreach(f: T => Unit): Unit = for (x : this) f(x)
 
+  // Goes from 'start' through all elements: 'f' gets the result so far and the next element, and
+  // gives the next result.
   fn foldLeft[B](start: B, f: (B, T) => B): B = {
     mt result = start
     for (x : this) result = f(result, x)
     result
   }
 
+  // Puts all elements together with 'f', two at a time. Stops the program if there are none.
   fn reduce(f: (T, T) => T): T = {
     mt result: T+ = None
     for (x : this) result = result match {
@@ -241,18 +287,21 @@ trait _Collection[out T] {
     }
   }
 
+  // Whether 'f' is true for at least one element.
   fn exists(f: T => Bool): Bool = {
     mt result = false
     for (x : this if _while(!result)) result = f(x)
     result
   }
 
+  // Whether 'f' is true for all elements. It is also true if there are none.
   fn forall(f: T => Bool): Bool = {
     mt result = true
     for (x : this if _while(result)) result = f(x)
     result
   }
 
+  // The first element for which 'f' is true.
   fn find(f: T => Bool): T+ = {
     mt result: T+ = None
     mt goesOn = true
@@ -265,18 +314,21 @@ trait _Collection[out T] {
     result
   }
 
+  // How many elements there are for which 'f' is true.
   fn count(f: T => Bool): Int = {
     mt result = 0
     for (x : this) if (f(x)) result += 1
     result
   }
 
+  // Whether an element equals this value.
   fn contains(value: T): Bool = {
     mt result = false
     for (x : this if _while(!result)) result = x == value
     result
   }
 
+  // The index of the first element that equals this value.
   fn indexOf(value: T): Int+ = {
     vl position = _positionOf(value)
     if (position < 0) None else Some(position)
@@ -291,11 +343,13 @@ trait _Collection[out T] {
     if (found) position else -1
   }
 
+  // The first element. Stops the program if there is none.
   fn head: T = headOption match {
     case Some(value) => value
     case None        => _fail("'head' needs at least one element")
   }
 
+  // The first element, or 'None' if there is none.
   fn headOption: T+ = {
     mt result: T+ = None
     mt goesOn = true
@@ -306,6 +360,7 @@ trait _Collection[out T] {
     result
   }
 
+  // The last element. Stops the program if there is none.
   fn last: T = {
     mt result: T+ = None
     for (x : this) result = Some(x)
@@ -315,11 +370,13 @@ trait _Collection[out T] {
     }
   }
 
+  // All but the first element. Stops the program if there is none.
   fn tail: _Same[T] = {
     if (isEmpty) _stop("'tail' needs at least one element")
     _from(_dropped(1))
   }
 
+  // The first elements, up to this many.
   fn take(count: Int): _Same[T] = {
     mt result = _room[T](0)
     mt left = count
@@ -330,6 +387,7 @@ trait _Collection[out T] {
     _from(result)
   }
 
+  // All but the first elements, of which this many are left out.
   fn drop(count: Int): _Same[T] = _from(_dropped(count))
 
   fn _dropped(count: Int): Array[T] = {
@@ -342,6 +400,7 @@ trait _Collection[out T] {
     result
   }
 
+  // The first elements, up to the one before 'f' is false for the first time.
   fn takeWhile(f: T => Bool): _Same[T] = {
     mt result = _room[T](0)
     mt goesOn = true
@@ -352,6 +411,7 @@ trait _Collection[out T] {
     _from(result)
   }
 
+  // All from the first element on for which 'f' is false.
   fn dropWhile(f: T => Bool): _Same[T] = {
     mt result = _room[T](0)
     mt drops = true
@@ -362,8 +422,10 @@ trait _Collection[out T] {
     _from(result)
   }
 
+  // The results of 'f' for all elements.
   fn map[B](f: T => B): _Same[B] = for (x : this) yield f(x)
 
+  // All elements of the collections that 'f' gives, one collection after the other.
   fn flatMap[B](f: T => _Items[B]): _Same[B] = {
     mt result = _room[B](0)
     for (x : this) {
@@ -373,8 +435,10 @@ trait _Collection[out T] {
     _from(result)
   }
 
+  // The elements for which 'f' is true.
   fn filter(f: T => Bool): _Same[T] = for (x : this if f(x)) yield x
 
+  // The elements for which 'f' is true, and the others.
   fn partition(f: T => Bool): (_Same[T], _Same[T]) = {
     mt fitting = _room[T](0)
     mt others = _room[T](0)
@@ -382,6 +446,7 @@ trait _Collection[out T] {
     (_from(fitting), _from(others))
   }
 
+  // The elements by the key that 'f' gives for them, in the same order as here.
   fn groupBy[K](f: T => K): Map[K, _Same[T]] = {
     vl groups = _newTable[K, MtVector[T]](0)
     for (x : this) {
@@ -400,12 +465,15 @@ trait _Collection[out T] {
     Map(_Table(groups._groups, groups._keys, values, groups._lastGroup))
   }
 
+  // The elements from the last one to the first one.
   fn reversed: _Same[T] = {
     vl items = _fresh
     _reverse(items)
     _from(items)
   }
 
+  // The elements in their order. 'xs.sorted(reverse = true)' turns it around, and
+  // 'xs.sorted(_.age)' uses that of something else. Equal elements stay as they are.
   fn sorted: _Same[T] = _sortedAs(false)
 
   // 'sorted' has the forms 'xs.sorted(reverse = true)' and 'xs.sorted(_.age, reverse = true)'
@@ -441,31 +509,36 @@ trait _Collection[out T] {
     pairs
   }
 
+  // Each element only once, where it is for the first time.
   fn distinct: _Same[T] = {
     vl seen = _newTable[T, Bool](0)
     for (x : this) if (seen._find(x) < 0) seen._put(x, true)
     _from(seen._keys)
   }
 
+  // All elements added up, or 0 if there are none.
   fn sum: T = {
     mt result = _zero[T]()
     for (x : this) result = _add(result, x)
     result
   }
 
+  // The smallest element. Stops the program if there is none.
   fn min: T = minOption match {
     case Some(value) => value
     case None        => _fail("'min' needs at least one element")
   }
 
+  // The largest element. Stops the program if there is none.
   fn max: T = maxOption match {
     case Some(value) => value
     case None        => _fail("'max' needs at least one element")
   }
 
+  // The smallest element, or 'None' if there is none. The first one of several.
   fn minOption: T+ = _first((a, b) => _less(a, b))
 
-  // As in Scala, the last one of several largest values.
+  // The largest element, or 'None' if there is none. The last one of several.
   fn maxOption: T+ = _first((a, b) => !_less(a, b))
 
   // The element that comes before all others.
@@ -478,6 +551,7 @@ trait _Collection[out T] {
     result
   }
 
+  // Pairs of the elements with the same index. The longer collection loses its rest.
   fn zip[B](other: _Items[B]): _Same[(T, B)] = {
     vl others = other._array
     vl size = others.size
@@ -490,6 +564,7 @@ trait _Collection[out T] {
     _from(result)
   }
 
+  // Pairs of each element with its index, which starts at 0.
   fn zipWithIndex: _Same[(T, Int)] = {
     mt result = _room[(T, Int)](_expected)
     mt index = 0
@@ -500,6 +575,7 @@ trait _Collection[out T] {
     _from(result)
   }
 
+  // All elements as one text. 'xs.join(", ")' puts something between them.
   fn join: String = _joinedBy("")
 
   // 'join' with an argument.
@@ -514,12 +590,15 @@ trait _Collection[out T] {
     result
   }
 
+  // The same with another element at an index, where -1 is the last one. Stops the program if there
+  // is no such index.
   fn updated(index: Int, value: T): _Same[T] = {
     vl items = _fresh
     _set(items, _position(index, items.size), value)
     _from(items)
   }
 
+  // The same with one more element at the end.
   fn append(value: T): _Same[T] = {
     mt result = _room[T](_expected + 1)
     for (x : this) _push(result, x)
@@ -527,6 +606,7 @@ trait _Collection[out T] {
     _from(result)
   }
 
+  // The elements of both, one collection after the other.
   fn +(other: _Items[T]): _Same[T] = {
     vl others = other._array
     mt result = _room[T](_expected + others.size)
@@ -602,7 +682,8 @@ trait _Collection[out T] {
       result
     }
 
-  // The steps after it run for one element after the other, when something needs it.
+  // The same elements, for which the steps after this run one by one, and only when something needs
+  // the result.
   fn lazy: Lazy[T] = {
     vl items = _toArray
     Lazy(() => {
@@ -614,13 +695,21 @@ trait _Collection[out T] {
     })
   }
 
+  // The elements as a 'List'.
   fn toList: List[T] = _listOf(_toArray)
+  // The elements as a 'Vector'.
   fn toVector: Vector[T] = Vector(_fresh)
+  // The elements in an array of their own.
   fn toArray: Array[T] = _fresh
+  // The elements as a 'Set', each of them once.
   fn toSet: Set[T] = _setOf(_toArray)
+  // A collection of pairs as a 'Map'. The last pair with a key counts.
   fn toMap: _ToMap[T] = _toMap(_toArray)
+  // The elements as a 'SortedSet', each of them once.
   fn toSortedSet: SortedSet[T] = _sortedSetOf(_toArray)
+  // A collection of pairs as a 'SortedMap'. The last pair with a key counts.
   fn toSortedMap: _ToSortedMap[T] = _toSortedMap(_toArray)
+  // The elements as the rows of a 'Dataset'. The fields of records become its columns.
   fn toDataset: Dataset[T] = _datasetOf(_toArray)
 
   // 'xs[start:end:step]', with Python's rules.
@@ -700,11 +789,15 @@ fn _sliceSize(start: Int, end: Int, step: Int): Int =
 
 // Arrays
 
+// A fixed number of elements next to each other in memory, which can be changed. 'Array(1, 2, 3)'
+// makes one.
 record Array[T]() extends _Collection[T], _Changeable {
   fn _expected: Int = size
   fn _toArray: Array[T] = this
   fn _fresh: Array[T] = _copy(this)
   // A deferred reader can cross threads. Keep an unaliased snapshot.
+
+  // The steps after it see the elements as they are now, also if the array changes before they run.
   fn lazy: Lazy[T] = _lazyOf(_owned(this))
   fn isEmpty: Bool = size == 0
   fn headOption: T+ = if (size == 0) None else Some(_get(this, 0))
@@ -1018,6 +1111,7 @@ fn _rangeSize(count: Int): Int = {
   count
 }
 
+// Whole numbers at the same distance, such as '1 to 10', '0 until n' or '10 to 0 by -2'.
 record Range(_start: Int, _last: Int, _step: Int) extends _Collection[Int] {
   fn _count: Int = if (isEmpty) 0 else _rangeCount(_start.toLong, _last.toLong, _step.toLong)
   fn size: Int = _rangeSize(_count)
@@ -1026,6 +1120,7 @@ record Range(_start: Int, _last: Int, _step: Int) extends _Collection[Int] {
     if (count < 0) 0 else count
   }
   fn isEmpty: Bool = if (_step > 0) _start > _last else _start < _last
+  // The number at an index, where -1 is the last one.
   fn [](index: Int): Int = _start + _position(index, size) * _step
 
   fn lazy: Lazy[Int] = {
@@ -1042,7 +1137,7 @@ record Range(_start: Int, _last: Int, _step: Int) extends _Collection[Int] {
   }
 }
 
-// The same for 'Long', which 'for' only needs if the range has a name.
+// The same as a 'Range', for 'Long'.
 record LongRange(_start: Long, _last: Long, _step: Long) extends _Collection[Long] {
   fn isEmpty: Bool = if (_step > 0L) _start > _last else _start < _last
   fn _count: Int = if (isEmpty) 0 else _rangeCount(_start, _last, _step)
@@ -1051,9 +1146,13 @@ record LongRange(_start: Long, _last: Long, _step: Long) extends _Collection[Lon
     vl count = _count
     if (count < 0) 0 else count
   }
+  // The number at an index, where -1 is the last one.
   fn [](index: Int): Long = _start + _position(index, size).toLong * _step
 
   // Adding a step never goes past the last number.
+
+  // The same numbers, for which the steps after this run one by one, and only when something needs
+  // the result.
   fn lazy: Lazy[Long] = {
     vl range = this
     Lazy(() => {
@@ -1081,6 +1180,8 @@ fn _longRange(start: Long, end: Long, includesEnd: Bool, step: Long): LongRange 
 
 // Lists
 
+// A linked list, which can't be changed. 'x :: xs' puts an element in front at once, but an index
+// has to go through the list.
 enum List[out T] extends _Collection[T] {
   case _Cons(_head: T, _tail: List[T])
   case Nil
@@ -1114,6 +1215,7 @@ enum List[out T] extends _Collection[T] {
 
   fn toList: List[T] = this
 
+  // The element at an index, where -1 is the last one. This goes through the list up to it.
   fn [](index: Int): T = {
     mt left = if (index < 0) index + size else index
     mt result: T+ = None
@@ -1158,6 +1260,10 @@ fn _sameLists[T](first: List[T], second: List[T]): Bool = first match {
 // '_start' begins from the first element. What it returns gives one element after
 // the other, and then 'None'. In a chain such as 'xs.lazy.map(f).sum', the compiler
 // makes one loop instead, see 'OnChain' in 'Lowering.scala'.
+
+// Elements that only come when something asks for them. The steps run for one element after the
+// other, so there is no collection in between, and the source can be without an end. Whoever goes
+// through it twice runs the steps twice.
 record Lazy[out T](_start: () => () => T+) extends _Collection[T] {
   fn lazy: Lazy[T] = this
 
@@ -1340,6 +1446,8 @@ fn _nextWith[T](next: () => T+, f: T => Bool): T+ = {
 
 // Vectors. Elements are added in place if nothing else refers to the vector.
 
+// Elements next to each other in memory, which can't be changed. 'append' and 'updated' don't copy
+// them if nothing else refers to the vector. This is the collection for most things.
 record Vector[out T](_items: Array[T] = _room[T](0)) extends _Collection[T] {
   fn size: Int = _items.size
   fn _expected: Int = _items.size
@@ -1376,6 +1484,7 @@ record Vector[out T](_items: Array[T] = _room[T](0)) extends _Collection[T] {
 // The same array if nothing else refers to it, or else a copy.
 fn _owned[T](items: Array[T]): Array[T] = if (_isOnly(items)) items else _roomyCopy(items)
 
+// A vector that can be changed. Adding at the end is fast.
 class MtVector[T](mt _items: Array[T] = _room[T](0)) extends _Collection[T], _Changeable {
   fn size: Int = _items.size
   fn _expected: Int = _items.size
@@ -1388,11 +1497,13 @@ class MtVector[T](mt _items: Array[T] = _room[T](0)) extends _Collection[T], _Ch
   // Something that goes through the elements can still use the array.
   fn _own(): Unit = if (!_isOnly(_items)) _items = _roomyCopy(_items)
 
+  // Puts an element at the end.
   fn add(value: T): Unit = {
     _own()
     _push(_items, value)
   }
 
+  // Puts an element before the one at this index. The size of the vector is the index for the end.
   fn insert(index: Int, value: T): Unit = {
     vl size = _items.size
     vl position = if (index < 0) index + size else index
@@ -1408,6 +1519,7 @@ class MtVector[T](mt _items: Array[T] = _room[T](0)) extends _Collection[T], _Ch
     _put(items, position, moving)
   }
 
+  // Takes out the element at an index, and gives it back.
   fn removeAt(index: Int): T = {
     vl size = _items.size
     vl position = _position(index, size)
@@ -1419,6 +1531,7 @@ class MtVector[T](mt _items: Array[T] = _room[T](0)) extends _Collection[T], _Ch
     result
   }
 
+  // Takes out the first element that equals this value, if there is one.
   fn remove(value: T): Unit = {
     vl position = _positionOf(value)
     if (position >= 0) {
@@ -1427,6 +1540,7 @@ class MtVector[T](mt _items: Array[T] = _room[T](0)) extends _Collection[T], _Ch
     }
   }
 
+  // Takes out all elements.
   fn clear(): Unit = _items = _room[T](0)
 }
 
@@ -1434,6 +1548,8 @@ class MtVector[T](mt _items: Array[T] = _room[T](0)) extends _Collection[T], _Ch
 
 class _Node[T](mt _value: T, mt _next: _Node[T]+)
 
+// A linked list that can be changed. An index has to go through it, so an 'MtVector' is better for
+// most things.
 class MtList[T](mt _start: _Node[T]+, mt _end: _Node[T]+, mt _size: Int) extends _Collection[T], _Changeable {
   fn size: Int = _size
   fn _expected: Int = _size
@@ -1453,9 +1569,12 @@ class MtList[T](mt _start: _Node[T]+, mt _end: _Node[T]+, mt _size: Int) extends
     }
   }
 
+  // The element at an index, where -1 is the last one.
   fn [](index: Int): T = _nodeAt(_position(index, _size))._value
+  // Puts another element at an index.
   fn []=(index: Int, value: T): Unit = _nodeAt(_position(index, _size))._value = value
 
+  // Puts an element at the end.
   fn add(value: T): Unit = {
     vl node = Some(_Node(value, None))
     _end match {
@@ -1466,6 +1585,7 @@ class MtList[T](mt _start: _Node[T]+, mt _end: _Node[T]+, mt _size: Int) extends
     _size += 1
   }
 
+  // Puts an element before the one at this index. The size of the list is the index for the end.
   fn insert(index: Int, value: T): Unit = {
     vl position = if (index < 0) index + _size else index
     if (position < 0 || position > _size) _stopAt(index, _size)
@@ -1480,6 +1600,7 @@ class MtList[T](mt _start: _Node[T]+, mt _end: _Node[T]+, mt _size: Int) extends
     }
   }
 
+  // Takes out the element at an index, and gives it back.
   fn removeAt(index: Int): T = {
     vl position = _position(index, _size)
     vl node = _nodeAt(position)
@@ -1496,6 +1617,7 @@ class MtList[T](mt _start: _Node[T]+, mt _end: _Node[T]+, mt _size: Int) extends
     node._value
   }
 
+  // Takes out the first element that equals this value, if there is one.
   fn remove(value: T): Unit = {
     vl position = _positionOf(value)
     if (position >= 0) {
@@ -1504,6 +1626,7 @@ class MtList[T](mt _start: _Node[T]+, mt _end: _Node[T]+, mt _size: Int) extends
     }
   }
 
+  // Takes out all elements.
   fn clear(): Unit = {
     _start = None
     _end = None
@@ -1528,6 +1651,9 @@ fn _mtListOf[T](items: Array[T]): MtList[T] = {
 // a later bucket, so the first element is in the last bucket. Only that one is
 // ever split, once it is time to take an element out of it and it is large. That
 // is the idea of quicksort, but it sorts no more than it has to.
+
+// Gives its elements back in their order, the smallest one first. 'MtPriorityQueue[Task](_.due)'
+// orders them by something else, and 'reverse = true' turns the order around.
 class MtPriorityQueue[T](
   _isBefore: (T, T) => Bool,
   mt _buckets: Array[_Bucket[T]],
@@ -1548,6 +1674,7 @@ class MtPriorityQueue[T](
     result
   }
 
+  // Puts an element into the queue.
   fn add(value: T): Unit = {
     vl isBefore = _isBefore
     vl buckets = _buckets
@@ -1673,11 +1800,16 @@ class MtPriorityQueue[T](
     result
   }
 
+  // The element that comes next, which stays in the queue. Stops the program if there is none.
   fn head: T = if (_size == 0) _fail("'head' needs at least one element") else _next
+  // The element that comes next, which stays in the queue, or 'None' if there is none.
   fn headOption: T+ = if (_size == 0) None else Some(_next)
+  // Takes out the element that comes next. Stops the program if there is none.
   fn removeHead(): T = if (_size == 0) _fail("'removeHead' needs at least one element") else _takeNext
+  // Takes out the element that comes next, or gives 'None' if there is none.
   fn removeHeadOption(): T+ = if (_size == 0) None else Some(_takeNext)
 
+  // Takes out all elements.
   fn clear(): Unit = {
     _buckets = _firstBucket[T]()
     _size = 0
@@ -2019,24 +2151,33 @@ fn _keysOf[T](items: Array[T]): _Table[T, Unit] = {
 fn _setOf[T](items: Array[T]): Set[T] = Set(_keysOf(items))
 fn _mtSetOf[T](items: Array[T]): MtSet[T] = MtSet(_keysOf(items))
 
+// A value for each key, which can't be changed. 'updated' doesn't copy it if nothing else refers to
+// the map. 'Map("a" -> 1)' makes one. It is a collection of its pairs, in no certain order.
 record Map[K, out V](_table: _Table[K, V] = _newTable[K, V](0)) extends _Collection[(K, V)], _Keyed[K], _Unordered {
   fn size: Int = _table._keys.size
   fn _expected: Int = size
   fn isEmpty: Bool = size == 0
+  // The value of a key. Stops the program if there is none.
   fn [](key: K): V = _valueOf(_table, key)
+  // The value of a key, or 'None' if there is none.
   fn get(key: K): V+ = _valueIn(_table, key)
+  // Whether there is a value for this key.
   fn contains(key: K): Bool = _table._find(key) >= 0
+  // All keys.
   fn keys: Set[K] = _keySet(_table)
+  // The values of all keys, in the order of the pairs.
   fn values: Vector[V] = Vector(_copy(_table._values))
   fn _hash: Int = _hashOf(_table)
   fn _write(name: String): Unit = _writeEntries(_table, name)
 
+  // The same with this value for the key, instead of the one from before.
   fn updated(key: K, value: V): Map[K, V] = {
     vl table = _ownedTable(_table)
     table._put(key, value)
     Map(table)
   }
 
+  // The same without this key.
   fn removed(key: K): Map[K, V] = {
     vl table = _ownedTable(_table)
     table._remove(key)
@@ -2044,11 +2185,14 @@ record Map[K, out V](_table: _Table[K, V] = _newTable[K, V](0)) extends _Collect
   }
 }
 
+// A map that can be changed, as in 'counts[key] += 1'. 'MtMap[String, Int]()' makes an empty one.
 record MtMap[K, V](_table: _Table[K, V] = _newTable[K, V](0)) extends _Collection[(K, V)], _Keyed[K], _Changeable, _Unordered {
   fn size: Int = _table._keys.size
   fn _expected: Int = size
   fn isEmpty: Bool = size == 0
+  // The value of a key. Stops the program if there is none.
   fn [](key: K): V = _valueOf(_table, key)
+  // Sets the value of a key, which can be new.
   fn []=(key: K, value: V): Unit = _table._put(key, value)
 
   // 'counts[key] += 1' becomes these three, so that it only searches once.
@@ -2060,20 +2204,28 @@ record MtMap[K, V](_table: _Table[K, V] = _newTable[K, V](0)) extends _Collectio
   fn _valueAt(index: Int): V = _get(_table._values, index)
   fn _putBack(index: Int, key: K, value: V): Unit = _table._putBack(index, key, value)
 
+  // The value of a key, or 'None' if there is none.
   fn get(key: K): V+ = _valueIn(_table, key)
+  // Whether there is a value for this key.
   fn contains(key: K): Bool = _table._find(key) >= 0
+  // All keys, as they are now.
   fn keys: Set[K] = _keySet(_table)
+  // The values of all keys, as they are now.
   fn values: Vector[V] = Vector(_copy(_table._values))
   fn _write(name: String): Unit = _writeEntries(_table, name)
+  // Takes out a key, if it is there.
   fn remove(key: K): Unit = _table._remove(key)
+  // Takes out all keys.
   fn clear(): Unit = _empty(_table)
 
+  // A copy with this value for the key. This map stays as it is.
   fn updated(key: K, value: V): MtMap[K, V] = {
     vl table = _table._copied
     table._put(key, value)
     MtMap(table)
   }
 
+  // A copy without this key. This map stays as it is.
   fn removed(key: K): MtMap[K, V] = {
     vl table = _table._copied
     table._remove(key)
@@ -2094,6 +2246,8 @@ fn _commonKeys[T](table: _Table[T, Unit], items: Array[T]): _Table[T, Unit] = {
   result
 }
 
+// Each value at most once, in no certain order. It can't be changed. 'append' doesn't copy it if
+// nothing else refers to the set.
 record Set[T](_table: _Table[T, Unit] = _newTable[T, Unit](0)) extends _Collection[T], _Keyed[T], _Unordered {
   fn size: Int = _table._keys.size
   fn _expected: Int = size
@@ -2108,12 +2262,14 @@ record Set[T](_table: _Table[T, Unit] = _newTable[T, Unit](0)) extends _Collecti
     result
   }
 
+  // The same with this value too.
   fn append(value: T): Set[T] = {
     vl table = _ownedTable(_table)
     table._put(value, ())
     Set(table)
   }
 
+  // The same without this value.
   fn removed(value: T): Set[T] = {
     vl table = _ownedTable(_table)
     table._remove(value)
@@ -2130,8 +2286,10 @@ record Set[T](_table: _Table[T, Unit] = _newTable[T, Unit](0)) extends _Collecti
     Set(table)
   }
 
+  // Whether the other one has all values of this set.
   fn isSubsetOf(other: _Items[T]): Bool = _commonKeys(_table, other._array)._keys.size == size
 
+  // The values that are in at least one of the two.
   fn +(other: _Items[T]): Set[T] = {
     vl table = _ownedTable(_table)
     for (x : other._array) table._put(x, ())
@@ -2139,6 +2297,7 @@ record Set[T](_table: _Table[T, Unit] = _newTable[T, Unit](0)) extends _Collecti
   }
 }
 
+// A set that can be changed. 'MtSet[String]()' makes an empty one.
 record MtSet[T](_table: _Table[T, Unit] = _newTable[T, Unit](0)) extends _Collection[T], _Keyed[T], _Changeable, _Unordered {
   fn size: Int = _table._keys.size
   fn _expected: Int = size
@@ -2146,16 +2305,21 @@ record MtSet[T](_table: _Table[T, Unit] = _newTable[T, Unit](0)) extends _Collec
   fn _fresh: Array[T] = _copy(_table._keys)
   fn isEmpty: Bool = size == 0
   fn contains(value: T): Bool = _table._find(value) >= 0
+  // Puts a value into the set, if it isn't there yet.
   fn add(value: T): Unit = _table._put(value, ())
+  // Takes out a value, if it is there.
   fn remove(value: T): Unit = _table._remove(value)
+  // Takes out all values.
   fn clear(): Unit = _empty(_table)
 
+  // A copy with this value too. This set stays as it is.
   fn append(value: T): MtSet[T] = {
     vl table = _table._copied
     table._put(value, ())
     MtSet(table)
   }
 
+  // A copy without this value. This set stays as it is.
   fn removed(value: T): MtSet[T] = {
     vl table = _table._copied
     table._remove(value)
@@ -2172,6 +2336,7 @@ record MtSet[T](_table: _Table[T, Unit] = _newTable[T, Unit](0)) extends _Collec
     MtSet(table)
   }
 
+  // Whether the other one has all values of this set.
   fn isSubsetOf(other: _Items[T]): Bool = _commonKeys(_table, other._array)._keys.size == size
 }
 
@@ -2618,30 +2783,40 @@ fn _sortedSetOf[T](items: Array[T]): SortedSet[T] = {
   SortedSet(_treeOf(keys, values))
 }
 
+// A map whose pairs are in the order of their keys. So it also finds the closest key, and all keys
+// between two others. It can't be changed.
 record SortedMap[K, out V](_tree: _Tree[K, V]) extends _Collection[(K, V)], _Sorted[K] {
   fn size: Int = _tree._size
   fn _expected: Int = _tree._size
   fn isEmpty: Bool = _tree._size == 0
   fn _fresh: Array[(K, V)] = _entriesOf(_tree, 0, size, (key, value) => (key, value))
+  // The value of a key. Stops the program if there is none.
   fn [](key: K): V = _tree._find(key) match {
     case Some(value) => value
     case None        => _fail("there is no key '$key'")
   }
+  // The value of a key, or 'None' if there is none.
   fn get(key: K): V+ = _tree._find(key)
+  // Whether there is a value for this key.
   fn contains(key: K): Bool = _tree._find(key).nonEmpty
+  // All keys, in their order.
   fn keys: SortedSet[K] = {
     vl keys = _entriesOf(_tree, 0, size, (key, _) => key)
     SortedSet(_treeOf(keys, Array.fill(keys.size, ())))
   }
+  // The values, in the order of their keys.
   fn values: Vector[V] = Vector(_entriesOf(_tree, 0, size, (_, value) => value))
 
+  // The same with this value for the key, instead of the one from before.
   fn updated(key: K, value: V): SortedMap[K, V] = {
     vl tree = _ownedTree(_tree)
     SortedMap(_stored(tree, key, value))
   }
 
+  // The same as 'updated' for a pair.
   fn append(pair: (K, V)): SortedMap[K, V] = updated(pair[0], pair[1])
 
+  // The pairs of both. If both have a key, the value of the other one counts.
   fn +(other: _Items[(K, V)]): SortedMap[K, V] =
     if (isEmpty) _sortedMapOf(other._array)
     else {
@@ -2650,6 +2825,7 @@ record SortedMap[K, out V](_tree: _Tree[K, V]) extends _Collection[(K, V)], _Sor
       SortedMap(tree)
     }
 
+  // The same without this key.
   fn removed(key: K): SortedMap[K, V] =
     if (!contains(key)) this
     else {
@@ -2659,15 +2835,22 @@ record SortedMap[K, out V](_tree: _Tree[K, V]) extends _Collection[(K, V)], _Sor
 
   // By key
 
+  // The part from this key on.
   fn from(key: K): SortedMap[K, V] = drop(rank(key))
+  // The part before this key.
   fn until(key: K): SortedMap[K, V] = take(rank(key))
+  // The part from 'start' on and before 'end'.
   fn between(start: K, end: K): SortedMap[K, V] = SortedMap(_partOfTree(_tree, rank(start), rank(end)))
+  // The pair with this key, or else with the closest one before it.
   fn atOrBefore(key: K): (K, V)+ = _entryOrNone(_tree, _lastUpTo(_tree, key))
+  // The pair with this key, or else with the closest one after it.
   fn atOrAfter(key: K): (K, V)+ = _entryOrNone(_tree, rank(key))
 
   // By position
 
+  // How many keys come before this one.
   fn rank(key: K): Int = _tree._countBefore(key)
+  // The pair at an index, where -1 is the last one.
   fn entryAt(index: Int): (K, V) = _tree._entry(_position(index, size))
   fn headOption: (K, V)+ = _entryOrNone(_tree, 0)
   fn last: (K, V) = if (isEmpty) _fail("'last' needs at least one element") else _tree._entry(size - 1)
@@ -2692,6 +2875,8 @@ record SortedMap[K, out V](_tree: _Tree[K, V]) extends _Collection[(K, V)], _Sor
   fn _write(name: String): Unit = _writePairs(_fresh, name)
 }
 
+// A set whose values are in their order. So it also finds the closest value, and all between two
+// others. It can't be changed.
 record SortedSet[T](_tree: _Tree[T, Unit]) extends _Collection[T], _Sorted[T] {
   fn size: Int = _tree._size
   fn _expected: Int = _tree._size
@@ -2700,11 +2885,13 @@ record SortedSet[T](_tree: _Tree[T, Unit]) extends _Collection[T], _Sorted[T] {
   fn contains(value: T): Bool = _tree._find(value).nonEmpty
   fn toSortedSet: SortedSet[T] = this
 
+  // The same with this value too.
   fn append(value: T): SortedSet[T] = {
     vl tree = _ownedTree(_tree)
     SortedSet(_stored(tree, value, ()))
   }
 
+  // The values that are in at least one of the two.
   fn +(other: _Items[T]): SortedSet[T] =
     if (isEmpty) _sortedSetOf(other._array)
     else {
@@ -2713,6 +2900,7 @@ record SortedSet[T](_tree: _Tree[T, Unit]) extends _Collection[T], _Sorted[T] {
       SortedSet(tree)
     }
 
+  // The same without this value.
   fn removed(value: T): SortedSet[T] =
     if (!contains(value)) this
     else {
@@ -2733,20 +2921,28 @@ record SortedSet[T](_tree: _Tree[T, Unit]) extends _Collection[T], _Sorted[T] {
     SortedSet(tree)
   }
 
+  // Whether the other one has all values of this set.
   fn isSubsetOf(other: _Items[T]): Bool = intersect(other).size == size
 
   // By value
 
+  // The part from this value on.
   fn from(value: T): SortedSet[T] = drop(rank(value))
+  // The part before this value.
   fn until(value: T): SortedSet[T] = take(rank(value))
+  // The part from 'start' on and before 'end'.
   fn between(start: T, end: T): SortedSet[T] = SortedSet(_partOfTree(_tree, rank(start), rank(end)))
+  // This value if it is there, or else the closest one before it.
   fn atOrBefore(value: T): T+ = _elementOrNone(_lastUpTo(_tree, value))
+  // This value if it is there, or else the closest one after it.
   fn atOrAfter(value: T): T+ = _elementOrNone(rank(value))
   fn _elementOrNone(index: Int): T+ = if (index < 0 || index >= size) None else Some(_tree._entry(index)[0])
 
   // By position
 
+  // How many values come before this one.
   fn rank(value: T): Int = _tree._countBefore(value)
+  // The value at an index, where -1 is the last one.
   fn elementAt(index: Int): T = _tree._entry(_position(index, size))[0]
   fn headOption: T+ = _elementOrNone(0)
   fn last: T = if (isEmpty) _fail("'last' needs at least one element") else _tree._entry(size - 1)[0]
@@ -2773,15 +2969,21 @@ record SortedSet[T](_tree: _Tree[T, Unit]) extends _Collection[T], _Sorted[T] {
 
 // Exact numbers
 
-// How to round a number that lies between two others. The first three go to the closer one, and differ if both are
-// as close: to the one with an even digit, away from 0, or towards 0. The others always go away from 0, towards 0, up or down.
+// How to round a number that lies between two others.
 enum Rounding {
+  // To the closer one, and from the middle to the one with an even digit.
   case HalfEven
+  // To the closer one, and from the middle away from 0.
   case HalfUp
+  // To the closer one, and from the middle towards 0.
   case HalfDown
+  // Always away from 0.
   case Up
+  // Always towards 0.
   case Down
+  // Always up.
   case Ceiling
+  // Always down.
   case Floor
 
   fn _number: Int = this match {
@@ -2797,19 +2999,26 @@ enum Rounding {
 
 // A number of up to 38 digits, of which '_scale' stand behind the point. '_high' and '_low' are the digits as a whole
 // number of 128 bits. What a program writes as 'Decimal("0.10")' becomes such a record when it is compiled.
+
+// A decimal number of up to 38 digits that is exact, for example for money. 'Decimal("0.10")' makes
+// one. A result that needs more digits stops the program.
 record Decimal(_high: Long, _low: Long, _scale: Int) extends Ordered[Decimal] {
   fn _isSmall: Bool = _high == _low >> 63
 
+  // The exact sum.
   fn +(other: Decimal): Decimal = {
     vl sum = _low + other._low
     if (_scale == other._scale && _isSmall && other._isSmall && ((_low ^ sum) & (other._low ^ sum)) >= 0L) Decimal(sum >> 63, sum, _scale)
     else _exactChecked(_decimal_add(_high, _low, _scale, other._high, other._low, other._scale))
   }
 
+  // The exact difference.
   fn -(other: Decimal): Decimal = this + -other
 
+  // The number with the other sign.
   fn -(): Decimal = if (_low == 0L) Decimal(0L - _high, 0L, _scale) else Decimal(-1L - _high, 0L - _low, _scale)
 
+  // The exact product.
   fn *(other: Decimal): Decimal =
     if (_scale + other._scale <= 38 && _isSmall && other._isSmall && _convert[Long](_convert[Int](_low)) == _low && _convert[Long](_convert[Int](other._low)) == other._low) {
       vl product = _low * other._low
@@ -2842,6 +3051,7 @@ record Decimal(_high: Long, _low: Long, _scale: Int) extends Ordered[Decimal] {
     if (scale == _scale) this else _exactChecked(_decimal_round(_high, _low, _scale, scale, rounding._number))
   }
 
+  // The number multiplied with itself this many times, from 0 on.
   fn pow(exponent: Int): Decimal = {
     if (exponent < 0) _stop("'pow' needs an exponent of 0 or more, but got $exponent")
     mt result = Decimal(0L, 1L, 0)
@@ -2859,6 +3069,7 @@ record Decimal(_high: Long, _low: Long, _scale: Int) extends Ordered[Decimal] {
   fn compare(other: Decimal): Int =
     if (_scale == other._scale && _isSmall && other._isSmall) { if (_low < other._low) -1 else if (_low > other._low) 1 else 0 }
     else _decimal_compare(_high, _low, _scale, other._high, other._low, other._scale)
+  // Whether both are the same number. '1.0' and '1.00' are.
   fn ==(other: Decimal): Bool = compare(other) == 0
   fn _hash: Int = {
     vl short = trimmed
@@ -2879,38 +3090,45 @@ record Decimal(_high: Long, _low: Long, _scale: Int) extends Ordered[Decimal] {
       _exactResult()
     }
   }
+  // The number without its sign.
   fn abs: Decimal = if (_high < 0L) -this else this
   // -1, 0 or 1.
   fn sign: Int = if (_high < 0L) -1 else if (isZero) 0 else 1
+  // Whether it is 0.
   fn isZero: Bool = _high == 0L && _low == 0L
+  // Whether it is less than 0.
   fn isNegative: Bool = _high < 0L
   // Whether there is nothing but zeros behind the point.
   fn isWhole: Bool = trimmed._scale == 0
 
-  // These drop the fraction.
+  // The number without its fraction. Stops the program if it doesn't fit.
   fn toLong: Long = {
     vl whole = round(0, Rounding.Down)
     if (!whole._isSmall) _stop("${this} doesn't fit in a Long")
     whole._low
   }
+  // The number without its fraction. Stops the program if it doesn't fit.
   fn toULong: ULong = {
     vl whole = round(0, Rounding.Down)
     if (whole._high != 0L) _stop("${this} doesn't fit in a ULong")
     _unsigned(whole._low)
   }
+  // The number without its fraction. Stops the program if it doesn't fit.
   fn toInt: Int = {
     vl whole = round(0, Rounding.Down)
     vl result = _convert[Int](whole._low)
     if (!whole._isSmall || _convert[Long](result) != whole._low) _stop("${this} doesn't fit in an Int")
     result
   }
-  // The closest one.
+  // The closest 'Double'.
   fn toDouble: Double = _text_to_decimal(_text)
 
   fn _text: String = _decimal_text(_high, _low, _scale)
   fn _write(name: String): Unit = printch(_text)
 
   object {
+    // Reads a number such as '-12.50'. It is an error if the text is something else, or needs more
+    // than 38 digits.
     fn parse(text: String): Result[Decimal, Error] = {
       vl problem = _decimal_read(text)
       if (problem == 0) Ok(_exactResult())
@@ -2952,39 +3170,64 @@ fn _decimal_read(text: String): Int = _native("local")
 
 // Methods of basic types
 
+// A text. Its characters are those of Unicode, and an index counts them. 'text[0]', 'text[-1]' and
+// 'text[2:5]' take a part of it, and 'for' goes through the characters.
 record _Text(_text: String) {
+  // Whether there are no characters.
   fn isEmpty: Bool = _text.size == 0
+  // Whether there is at least one character.
   fn nonEmpty: Bool = _text.size > 0
+  // The text in capital letters.
   fn toUpperCase: String = _text_upper(_text)
+  // The text in small letters.
   fn toLowerCase: String = _text_lower(_text)
+  // The text without spaces and line ends around it.
   fn trim: String = _text_trim(_text)
+  // The bytes of the text in UTF-8.
   fn toBytes: Bytes = {
     vl result = _fullBytes(_text_bytes(_text))
     _bytes_from_text(_text, result)
     Vector(result)
   }
+  // Whether the other text is somewhere in this one.
   fn contains(part: String): Bool = _text_find(_text, part, 0) >= 0
+  // Whether this text begins with the other one.
   fn startsWith(part: String): Bool = _text_starts(_text, part)
+  // Whether this text ends with the other one.
   fn endsWith(part: String): Bool = _text_ends(_text, part)
 
+  // The index at which the other text is for the first time.
   fn indexOf(part: String): Int+ = {
     vl position = _text_find(_text, part, 0)
     if (position < 0) None else Some(_text_characters(_text, position))
   }
 
+  // Puts 'by' everywhere where 'old' was.
   fn replace(old: String, by: String): String = _text_replace(_text, old, by)
+  // The first characters, up to this many.
   fn take(count: Int): String = _text_part(_text, 0, count)
+  // All but the first characters, of which this many are left out.
   fn drop(count: Int): String = _text_part(_text, count, _text.size)
+  // The characters from the last one to the first one.
   fn reversed: String = _slice(None, None, Some(-1))
+  // The whole number that the text stands for, or 'None' if it is something else or doesn't fit.
   fn toInt: Int+ = if (_text_is_whole(_text, 32)) Some(_text_to_whole(_text).toInt) else None
+  // The whole number that the text stands for, or 'None' if it is something else or doesn't fit.
   fn toLong: Long+ = if (_text_is_whole(_text, 64)) Some(_text_to_whole(_text)) else None
+  // The whole number that the text stands for, or 'None' if it is something else or doesn't fit.
   fn toULong: ULong+ = if (_text_is_whole(_text, -64)) Some(_unsigned(_text_to_whole(_text))) else None
+  // The number that the text stands for, or 'None' if it is something else.
   fn toDouble: Double+ = if (_text_is_decimal(_text)) Some(_text_to_decimal(_text)) else None
+  // The exact number that the text stands for, or 'None' if it is something else or needs more than
+  // 38 digits.
   fn toDecimal: Decimal+ = if (_decimal_read(_text) == 0) Some(_exactResult()) else None
 
+  // The results of 'f' for all characters. This is a text again if they are characters.
   fn map[B](f: Char => B): _SameText[B] = for (c : _text) yield f(c)
+  // The characters for which 'f' is true.
   fn filter(f: Char => Bool): String = for (c : _text if f(c)) yield c
 
+  // The parts between the separators. With an empty separator, each character is a part.
   fn split(separator: String): Vector[String] = {
     mt parts = _room[String](0)
     if (separator.size == 0) {
@@ -3037,15 +3280,23 @@ fn _textOf(characters: Array[Char]): String = {
   result
 }
 
+// A character of Unicode, such as `'a'`.
 record _Character(_character: Char) {
+  // Whether it is a digit.
   fn isDigit: Bool = _character_is_digit(_character)
+  // Whether it is a letter of any alphabet.
   fn isLetter: Bool = _character_is_letter(_character)
+  // Whether it is a space, a tab, a line end or the like.
   fn isWhitespace: Bool = _character_is_space(_character)
+  // The capital letter for this one, or the character itself if there is none.
   fn toUpper: Char = _character_upper(_character)
+  // The small letter for this one, or the character itself if there is none.
   fn toLower: Char = _character_lower(_character)
 }
 
+// A whole number of 32 bits.
 record _Whole(_number: Int) {
+  // The character with this number in Unicode. Stops the program if there is none.
   fn toChar: Char = {
     if (_number < 0 || _number > 0x10FFFF || _number >= 0xD800 && _number < 0xE000) _stop("there is no character with the number $_number")
     _toChar(_number)
@@ -3054,17 +3305,22 @@ record _Whole(_number: Int) {
 
 // 'Bytes' is another name for 'Vector[Byte]', which has these methods too.
 record _Bytes(_bytes: Vector[Byte]) {
+  // The text that these bytes are in UTF-8, or an error if they are none.
   fn toText: Result[String, Error] =
     if (_bytes_are_text(_bytes._toArray)) Ok(_bytes_text(_bytes._toArray)) else Err(_BytesError("these bytes are not text in UTF-8"))
+  // Two hexadecimal digits for each byte.
   fn toHex: String = _bytes_hex(_bytes._toArray)
+  // The bytes in Base64. 'forUrl = true' uses only characters that need no '%' in an address.
   fn toBase64(forUrl: Bool = false): String = _bytes_base64(_bytes._toArray, forUrl)
 
   object {
+    // Reads what 'toHex' writes.
     fn fromHex(text: String): Result[Bytes, Error] = {
       vl result = _fullBytes(_text_bytes(text) / 2)
       if (_bytes_from_hex(text, result)) Ok(Vector(result)) else Err(_BytesError("this is not a text of pairs of hexadecimal digits"))
     }
 
+    // Reads what 'toBase64' writes, in both forms.
     fn fromBase64(text: String): Result[Bytes, Error] = {
       vl result = _fullBytes(_text_bytes(text) / 4 * 3 + 3)
       vl size = _bytes_from_base64(text, result)
@@ -3159,6 +3415,10 @@ class _Source[T](vl _blocks: Int, vl _isSafe: Bool, vl _run: (Int, _Batch[T] => 
 }
 
 // A chain of steps that runs only when something needs the rows.
+
+// Rows with columns, for steps such as 'filter', 'groupBy', 'join' and 'sorted'. They only run when
+// something needs the result, and use several processors for many rows. In the steps, the fields of
+// the rows are names: 'people.filter(age > 30)'.
 class Dataset[T](vl _source: () => _Source[T]) extends _Collection[T] {
   fn _filter(f: (_Columns[T], Int) => Bool): Dataset[T] = _step(_source, _isSafe(f), (batch, next) => _pass(_chosen(batch, f), next))
 
@@ -3236,7 +3496,7 @@ class Dataset[T](vl _source: () => _Source[T]) extends _Collection[T] {
     })
   }
 
-  // Runs the chain and keeps the rows.
+  // Runs the steps and keeps the rows, so that they don't run again each time.
   fn collect(): Dataset[T] = {
     vl all = _gather(_source())
     vl columns = all._columns
@@ -3244,7 +3504,9 @@ class Dataset[T](vl _source: () => _Source[T]) extends _Collection[T] {
     Dataset(() => _scan(columns, size))
   }
 
+  // Runs the steps, and gives the rows as a 'Vector'.
   fn toVector: Vector[T] = Vector(_toArray)
+  // Runs the steps, and gives the rows as an array.
   fn toArray: Array[T] = _toArray
   fn _fresh: Array[T] = _toArray
 
@@ -3253,6 +3515,7 @@ class Dataset[T](vl _source: () => _Source[T]) extends _Collection[T] {
     for (i : 0 until batch._size) _push(result._items, _row(columns, batch._at(i)))
   }))
 
+  // How many rows there are. This runs the steps.
   fn size: Int = {
     mt result = 0
     for (part : _perPart(_source(), () => _Cell(0), (count, batch) => count._value += batch._size)) result += part._value
@@ -3270,6 +3533,8 @@ class Dataset[T](vl _source: () => _Source[T]) extends _Collection[T] {
   }
 
   // This goes through the blocks in order, because it often needs only a few.
+
+  // The first rows, up to this many.
   fn take(count: Int): Dataset[T] = {
     vl source = _source
     Dataset(() => {
@@ -3290,6 +3555,9 @@ class Dataset[T](vl _source: () => _Source[T]) extends _Collection[T] {
 // Rows that don't have to fit in memory. They come in chunks, which are ordinary
 // datasets. '_run' gives them to a function, for as long as that returns true, and
 // returns an empty text or what went wrong. Each run reads the files again.
+
+// Rows that don't have to fit in memory. They come in parts from a file, and each run reads it
+// again. Whatever needs the rows gives a 'Result', because reading can fail.
 class ChunkedDataset[T](vl _run: (Dataset[T] => Bool) => String) {
   fn _filter(f: (_Columns[T], Int) => Bool): ChunkedDataset[T] = {
     vl run = _run
@@ -3333,6 +3601,7 @@ class ChunkedDataset[T](vl _run: (Dataset[T] => Bool) => String) {
     all._result(run(chunk => all._addAll(Array.fill(1, _gather(chunk._source())))))
   }
 
+  // How many rows there are. This reads all of them.
   fn size: Result[Long, Error] = {
     vl result = Array.fill(1, 0L)
     vl run = _run
@@ -3343,6 +3612,7 @@ class ChunkedDataset[T](vl _run: (Dataset[T] => Bool) => String) {
     if (problem.isEmpty) Ok(_get(result, 0)) else Err(_FileError(problem))
   }
 
+  // Calls 'f' with each row, in their order.
   fn foreach(f: T => Unit): Result[Unit, Error] = {
     vl run = _run
     vl problem = run(chunk => {
@@ -3356,6 +3626,7 @@ class ChunkedDataset[T](vl _run: (Dataset[T] => Bool) => String) {
     if (problem.isEmpty) Ok(()) else Err(_FileError(problem))
   }
 
+  // The first rows, up to this many.
   fn take(count: Int): ChunkedDataset[T] = {
     vl run = _run
     ChunkedDataset(next => {
@@ -4507,7 +4778,10 @@ fn _datasetOf[T](items: Array[T]): Dataset[T] = {
 }
 
 // The result of 'groupBy'. '_keys' gives the key of each row in a batch.
+
+// The rows of a 'Dataset' by their keys, which 'groupBy' gives. 'agg' makes one row of each group.
 class _Grouped[K, T](_source: () => _Source[T], _isSafe: Bool, _keys: _Batch[T] => Array[K]) {
+  // The rows of each group, by their key.
   fn toMap: Map[K, Vector[T]] = {
     vl groups = _newTable[K, MtVector[T]](0)
     vl keys = _keys
@@ -4805,6 +5079,8 @@ fn _groupsWithThreads[K, T, A, R](
 
 // The groups of a 'ChunkedDataset'. Each of them belongs to one part, as in
 // '_groupsWithThreads', and stays there from chunk to chunk.
+
+// The rows of a 'ChunkedDataset' by their keys. 'agg' makes one row of each group.
 class _ChunkedGroups[K, T](_run: (Dataset[T] => Bool) => String, _isSafe: Bool, _keys: _Batch[T] => Array[K]) {
   fn _aggregate[A, R](first: (_Columns[T], Int) => A, update: (A, _Columns[T], Int) => A, finish: (K, A) => R): Result[Dataset[R], Error] = {
     vl keys = _keys
@@ -5196,7 +5472,7 @@ fn _windowAggregate[T, A, R](
 
 // Programs. The functions without code are in 'input.c'.
 
-// Shows a question and reads a line, which is 'None' when the input has ended.
+// Shows a question and reads a line, without its end. It is 'None' when the input has ended.
 fn input(question: String = ""): String+ = if (_input_read(question)) Some(_input_text()) else None
 
 fn _input_read(question: String): Bool = _native("waits")
@@ -5229,7 +5505,12 @@ fn _joinedParts[T](parts: Array[Vector[T]]): Vector[T] = {
 // Work that runs at the same time as the rest of the program. 'futures.c' runs it.
 // When nothing refers to it any more, the compiler's code cancels it. So its
 // work only refers to what is in it. '_state' is a 'State' in C and has to come first.
+
+// Work that runs at the same time as the rest of the program: 'vl page = Future(load(url))'. It is
+// cancelled when nothing refers to it any more.
 class Future[out T](vl _state: Array[Long], vl _outcome: _Outcome[T]) {
+  // Waits for the end of the work, and gives its result. Stops the program if the work was
+  // cancelled.
   fn await(): T = _result(_future_wait(_state, -1L, 0))
 
   // The result, or 'None' if the time is up.
@@ -5322,10 +5603,12 @@ fn _is_alone_at(all: Array[Array[Long]], index: Int): Bool = _native
 fn _future_finish(state: Array[Long]): Unit = _native
 fn _future_cancel(state: Array[Long]): Unit = _native
 
-// Changeable data that several 'Future's can use, one at a time. The compiler
-// makes sure that nothing else refers to what can change in it: neither what
-// 'value' and 'f' use from outside nor what 'f' gives back can be changeable.
+// Changeable data that several 'Future's can use, one at a time. Only 'use' gets at it, and nothing
+// else can refer to what can change in it: neither what 'value' and 'f' use from outside nor what
+// 'f' gives back can be changeable.
 class Shared[T](vl _lock: Array[Long], vl _value: T) {
+  // Calls 'f' with the data, as soon as nobody else uses it, and gives back its result. A 'use' of
+  // the same data inside of 'f' stops the program.
   fn use[R](f: T => R): R = {
     if (!_lock_take(_lock)) _stop("this Shared is already in use here, in a 'use' around this one")
     vl result = f(_value)
@@ -5353,6 +5636,9 @@ fn _lock_give(lock: Array[Long]): Unit = _native
 // Takes values from some 'Future's to others, in their order. 'futures.c' knows
 // what is where in '_values', and which 'Future's wait. A value is there for one
 // receiver only, but its sender can keep it, so the compiler rejects changeable ones.
+
+// Hands values from some 'Future's to others, in their order. Each value goes to one receiver.
+// 'Channel[Int](10)' has room for 10 of them, and only values that can't change can be sent.
 class Channel[T](vl _state: Array[Long], vl _values: _Values[T]) {
   // Waits while the channel is full.
   fn send(value: T): Unit = {

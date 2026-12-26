@@ -27,6 +27,7 @@ object Main:
       |  jez update [money]               get the newest versions that fit
       |  jez sql check                    compare the queries of the project with its database
       |  jez sql migrate                  run the new files of the folder 'migrations' on it
+      |  jez doc [folder]                 write pages about what others can use, or into this folder
       |  jez index folder [money]         look for errors in the files of an index
       |
       |  jez run [--release] file.jez ... compile a program and run it with these arguments
@@ -92,6 +93,8 @@ object Main:
         PackageIndex.check(Path.of(folder), names, summon[Access].cache) match
           case Nil      => 0
           case problems => failure(problems.mkString("\n"))
+      case List("doc")                                           => document(None)
+      case List("doc", folder)                                   => document(Some(Path.of(folder)))
       case List("sql", "check")                                  => withModules(DatabaseTools.check)
       case List("sql", "migrate")                                => withModules(DatabaseTools.migrate)
       case List("lsp") if mode == BuildMode.Development          => serveEditor()
@@ -209,6 +212,15 @@ object Main:
     Project.around(Path.of("")) match
       case None         => failure(s"there is no ${Project.fileName} here or in a folder above. Start a project with 'jez new shop', or name a file")
       case Some(folder) => Project.read(folder).fold(failure, action)
+
+  /** Writes the pages into `build/doc`, unless the command names a folder. */
+  private def document(into: Option[Path]): Int = inProject { project =>
+    val folder = into.getOrElse(project.folder.resolve("build").resolve("doc"))
+    jez.doc.Docs.write(project, folder).fold(failure, { count =>
+      println(s"wrote $count pages, starting with ${Project.shown(folder.resolve("index.md"))}")
+      0
+    })
+  }
 
   private def withModules(action: (Project, Modules) => Int)(using Access): Int = inProject(project => resolved(project).fold(failure, action(project, _)))
 

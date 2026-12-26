@@ -6,9 +6,11 @@ import jez.json.{
   _json_start, _keyOf, _itemOf, _readAll, _shownPath, _textFrom
 }
 
-// 'referenceBytes' is how much all references together can stand for.
+// How deep a text can be nested, how many bytes it can have, and how many all of its references
+// together can stand for, before reading it is an error.
 record HoconLimits(depth: Int = 128, bytes: Int = 2147483647, referenceBytes: Int = 10000000)
 
+// Reads HOCON, the format of configuration files.
 object Hocon {
   // Reads a file, and those that it includes. A reference finds 'variables' and then those of the system if nothing in
   // the files has this name.
@@ -45,6 +47,7 @@ object Hocon {
     })).mapErr(first => if (all.isEmpty) Vector(_only(first)) else all.toVector)
   }
 
+  // Reads a text without a type for it.
   fn parse(
     text: String,
     folder: String+ = None,
@@ -108,9 +111,11 @@ fn _readFrom[T](open: _Open, strict: Bool): Result[T, JsonError] =
 // doesn't know the values that they give.
 record HoconDocument(_text: String) {
   object {
+    // Reads a text to change it.
     fn parse(text: String): Result[HoconDocument, JsonError] = _opened(text, "", 8, Map[String, String](), HoconLimits(), _ => Ok(HoconDocument(text)))
   }
 
+  // The text of the document.
   fn toString: String = _text
   fn _write(name: String): Unit = printch(_text)
 
@@ -124,6 +129,7 @@ record HoconDocument(_text: String) {
     _checked(result, path, found => _textFrom(found) == _textFrom(made))
   }
 
+  // Takes out this place, wherever the text sets it.
   fn remove(path: JsonPath): HoconDocument =
     if (path._steps.isEmpty) {
       _stop("a path to a key or an element is needed here")

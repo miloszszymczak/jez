@@ -12,7 +12,11 @@ import jez.random.Random
 // value, and the count is exact. Then it only keeps 2^precision bytes. Each one
 // has the longest row of zeros in a part of the hashes. 'count' is the improved
 // estimate of Otmar Ertl (2017), which needs no tables for small counts.
+
+// An estimate of how many different values there are. Small counts are exact. From then on, it
+// takes 2^precision bytes, and is wrong by about 0.8 % with the usual precision.
 record HyperLogLog[T](precision: Int = 14, _found: _Found = _Found(Set[Long](), _room[Byte](0))) extends _Keyed[T] {
+  // The same with one more value.
   fn add(value: T): HyperLogLog[T] = {
     _checkPrecision(precision)
     vl found = _ownedFound(_found)
@@ -20,8 +24,10 @@ record HyperLogLog[T](precision: Int = 14, _found: _Found = _Found(Set[Long](), 
     HyperLogLog(precision, found)
   }
 
+  // About how many different values were added.
   fn count: Long = _found._count(precision)
 
+  // The sketch for all values of both, which need the same precision.
   fn +(other: HyperLogLog[T]): HyperLogLog[T] = {
     if (precision != other.precision) _stop("can't join sketches with the precisions $precision and ${other.precision}")
     _checkPrecision(precision)
@@ -33,6 +39,7 @@ record HyperLogLog[T](precision: Int = 14, _found: _Found = _Found(Set[Long](), 
   fn _write(name: String): Unit = printch("HyperLogLog(${_found._describe(precision)})")
 
   object {
+    // A sketch of the elements of a collection.
     fn from[T](values: _Items[T], precision: Int = 14): HyperLogLog[T] = {
       mt result = HyperLogLog[T](precision)
       for (value : values._array) result = result.add(value)
@@ -133,15 +140,22 @@ private fn _llvm_sqrt[T](x: T): T = _native("local", "ends")
 
 // Whether a value has been added. Each value sets a few bits. If one of them is
 // missing, the value can't be there. Otherwise it may be.
+
+// Remembers which values were added, in very little memory. It never forgets one, but 'mayContain'
+// can also be true for a value that wasn't added. With up to 'expected' values, that happens in a
+// part of 'errors'.
 record BloomFilter[T](expected: Int, errors: Double = 0.01, _bits: _Bits = _Bits(_room[Long](0), 0)) extends _Keyed[T] {
+  // The same with one more value.
   fn add(value: T): BloomFilter[T] = {
     vl bits = _ownedBits(_bits, expected, errors)
     bits._include(_longHash(value))
     BloomFilter(expected, errors, bits)
   }
 
+  // False if the value certainly wasn't added.
   fn mayContain(value: T): Bool = _bits._words.size > 0 && _bits._has(_longHash(value))
 
+  // The filter for all values of both, which need the same 'expected' and 'errors'.
   fn +(other: BloomFilter[T]): BloomFilter[T] = {
     if (expected != other.expected || errors != other.errors) _stop("can't join a BloomFilter with one for another number of values or errors")
     vl bits = _ownedBits(_bits, expected, errors)
@@ -152,6 +166,7 @@ record BloomFilter[T](expected: Int, errors: Double = 0.01, _bits: _Bits = _Bits
   fn _write(name: String): Unit = printch("BloomFilter($expected, $errors)")
 
   object {
+    // A filter with the elements of a collection, large enough for these.
     fn from[T](values: _Items[T], errors: Double = 0.01): BloomFilter[T] = {
       vl items = values._array
       mt result = BloomFilter[T](if (items.size == 0) 1 else items.size, errors)
@@ -203,7 +218,11 @@ class _Bits(vl _words: Array[Long], vl _times: Int) {
 // The most frequent values. It counts up to twice as many values as 'size'. Then
 // it subtracts the same number from all counts and drops the smaller half, as
 // Misra and Gries did (1982). 'error' has the sum of these numbers.
+
+// The most frequent of very many values. It keeps at most twice as many counts as 'size', and these
+// can be too high by 'error'.
 record HeavyHitters[T](size: Int = 1000, _counts: _Counts[T] = _Counts(_newTable[T, Long](0), 0L, 0L)) extends _Keyed[T] {
+  // The same with this value once more, or this many times.
   fn add(value: T, times: Long = 1L): HeavyHitters[T] = {
     if (times < 0L) _stop("can't add a value $times times")
     _checkSize(size)
@@ -222,6 +241,7 @@ record HeavyHitters[T](size: Int = 1000, _counts: _Counts[T] = _Counts(_newTable
   // The highest counts first. None is too low.
   fn top(count: Int): Vector[(T, Long)] = _counts._top(count)
 
+  // The counts of both together, which need the same 'size'.
   fn +(other: HeavyHitters[T]): HeavyHitters[T] = {
     if (size != other.size) _stop("can't join sketches with the sizes $size and ${other.size}")
     _checkSize(size)
@@ -238,6 +258,7 @@ record HeavyHitters[T](size: Int = 1000, _counts: _Counts[T] = _Counts(_newTable
   fn _write(name: String): Unit = printch("HeavyHitters(${_counts._total} values)")
 
   object {
+    // Counts the elements of a collection.
     fn from[T](values: _Items[T], size: Int = 1000): HeavyHitters[T] = {
       mt result = HeavyHitters[T](size)
       for (value : values._array) result = result.add(value)
@@ -285,7 +306,11 @@ class _Counts[T](mt _table: _Table[T, Long], mt _total: Long, mt _error: Long) {
 // sketch of Karnin, Lang and Liberty (2016). The newest values are kept as they
 // are. When there are too many, every second one of the sorted values goes on to
 // the next level, where it counts twice.
+
+// An estimate of the values at chosen places of the sorted order, such as the median. With a higher
+// 'precision', it is closer and takes more memory.
 record Quantiles[T](precision: Int = 200, _levels: _Levels[T] = _noLevels[T]()) extends _Sorted[T] {
+  // The same with one more value.
   fn add(value: T): Quantiles[T] = {
     _checkLevels(precision)
     vl levels = _ownedLevels(_levels)
@@ -311,6 +336,7 @@ record Quantiles[T](precision: Int = 200, _levels: _Levels[T] = _noLevels[T]()) 
     found.toDouble / _levels._count.toDouble
   }
 
+  // The sketch for all values of both, which need the same 'precision'.
   fn +(other: Quantiles[T]): Quantiles[T] = {
     if (precision != other.precision) _stop("can't join sketches with the precisions $precision and ${other.precision}")
     _checkLevels(precision)
@@ -322,6 +348,7 @@ record Quantiles[T](precision: Int = 200, _levels: _Levels[T] = _noLevels[T]()) 
   fn _write(name: String): Unit = printch("Quantiles(${_levels._count} values)")
 
   object {
+    // A sketch of the elements of a collection.
     fn from[T](values: _Items[T], precision: Int = 200): Quantiles[T] = {
       mt result = Quantiles[T](precision)
       for (value : values._array) result = result.add(value)
@@ -468,6 +495,7 @@ private fn _with[T](items: Array[T], value: T): Array[T] = {
 
 // A fair choice of the values that were added: each one is in it with the same chance.
 record Sample[T](size: Int, seed: Long = Random.long(), _chosen: _Kept[T] = _Kept(_room[T](0), 0L)) {
+  // The same after one more value, which can replace one of the choice.
   fn add(value: T): Sample[T] = {
     if (size < 1) _stop("a Sample needs a size of at least 1, not $size")
     vl chosen = _ownedKept(_chosen)
@@ -478,9 +506,12 @@ record Sample[T](size: Int, seed: Long = Random.long(), _chosen: _Kept[T] = _Kep
   // How many values were added.
   fn count: Long = _chosen._count
 
+  // The choice: at most 'size' values.
   fn values: Vector[T] = Vector(_copy(_chosen._values))
 
   // Takes from each of the two as often as their numbers of values make it likely.
+
+  // A fair choice from all values that were added to both, which need the same 'size'.
   fn +(other: Sample[T]): Sample[T] = {
     if (size != other.size) _stop("can't join samples with the sizes $size and ${other.size}")
     vl random = Random(_mixed(seed + _chosen._count) ^ _mixed(other.seed) + other._chosen._count)
@@ -509,6 +540,7 @@ record Sample[T](size: Int, seed: Long = Random.long(), _chosen: _Kept[T] = _Kep
   fn _write(name: String): Unit = printch("Sample(${_chosen._values.size} of ${_chosen._count} values)")
 
   object {
+    // A fair choice from the elements of a collection.
     fn from[T](values: _Items[T], size: Int, seed: Long = Random.long()): Sample[T] = {
       mt result = Sample[T](size, seed)
       for (value : values._array) result = result.add(value)

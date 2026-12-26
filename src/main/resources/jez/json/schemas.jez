@@ -39,8 +39,10 @@ enum _Rule {
 // '_looksBack' says whether a rule needs to know what the others have looked at.
 record _Rules(_rules: Vector[_Rule], _scope: Int, _looksBack: Bool)
 
+// A schema of JSON Schema, to check values with it.
 record JsonSchema(_nodes: Vector[_Rules], _anchors: Vector[Map[String, Int]], _root: Int, _json: Json) {
   object {
+    // Reads a schema from a text. With 'formats', it also checks those such as "email" and "date".
     fn parse(text: String, formats: Bool = false, schemas: Map[String, Json] = Map[String, Json]()): Result[JsonSchema, JsonError] =
       Json.parse(text).flatMap(json => JsonSchema.from(json, formats, schemas))
 
@@ -60,10 +62,12 @@ record JsonSchema(_nodes: Vector[_Rules], _anchors: Vector[Map[String, Int]], _r
     Vector(check.errors)
   }
 
-  // The same question without the reasons, which is faster.
+  // Whether the value fits. This is faster than 'validate', which says why it doesn't.
   fn isValid(json: Json): Bool = _SchemaCheck(_nodes._toArray, _anchors._toArray, false).run(_root, json, _room[Bool](0))
 
+  // The schema as a 'Json'.
   fn toJsonValue: Json = _json
+  // The schema as a text.
   fn toString: String = _textFrom(_json)
 }
 

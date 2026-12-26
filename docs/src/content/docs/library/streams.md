@@ -159,3 +159,7 @@ Whoever stops reading is forgotten: after the last element, an error, `take`, or
 ## Stream or Future
 
 One result that takes a while is a `Future`, and a function that answers a request can simply wait: that blocks nobody else. A `Stream` pays if there are many values, if they don't fit into memory, or if they should go on to somebody before all of them are there.
+
+## All functions
+
+The API has everything about [`jez.stream`](/jez/api/jez.stream/).

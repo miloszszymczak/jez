@@ -9,6 +9,7 @@ enum _Next[out T] {
   case _Over(error: Error+)
 }
 
+// The error of a stream that has none of its own, such as after 'timeout'.
 record StreamError(message: String) extends Error
 
 // A stream does nothing until one of the functions at the end of it reads it, and
@@ -17,7 +18,15 @@ record StreamError(message: String) extends Error
 //
 // The functions can run in other 'Future's, so they can't use changeable data from
 // outside. Only 'foreach' and 'foldLeft' can, because these run where they are called.
+
+// Values that arrive over time. A stream does nothing until one of the functions that give a
+// 'Result' reads it, and each of them starts it again. If an error ends the stream, the reader gets
+// it.
+//
+// The functions can run in other 'Future's, so they can't use changeable data from outside. Only
+// 'foreach' and 'foldLeft' can, because these run where they are called.
 record Stream[out T](_start: () => () => _Next[T]) {
+  // The results of 'f' for all elements.
   fn map[B](f: T => B): Stream[B] = {
     vl start = _start
     Stream(() => {
@@ -29,7 +38,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     })
   }
 
-  // An 'Err' ends the stream.
+  // The same as 'map' for an 'f' that can go wrong. An 'Err' ends the stream.
   fn tryMap[B](f: T => Result[B, Error]): Stream[B] = {
     vl start = _start
     Stream(() => {
@@ -44,6 +53,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     })
   }
 
+  // The elements for which 'f' is true.
   fn filter(f: T => Bool): Stream[T] = {
     vl start = _start
     Stream(() => {
@@ -75,7 +85,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     })
   }
 
-  // Doesn't wait for another element behind the last one.
+  // The first elements, up to this many. It doesn't wait for another one behind the last of them.
   fn take(count: Int): Stream[T] = {
     vl start = _start
     Stream(() => {
@@ -88,6 +98,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     })
   }
 
+  // All but the first elements, of which this many are left out.
   fn drop(count: Int): Stream[T] = {
     vl start = _start
     Stream(() => {
@@ -101,6 +112,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     })
   }
 
+  // The first elements, up to the one before 'f' is false for the first time.
   fn takeWhile(f: T => Bool): Stream[T] = {
     vl start = _start
     Stream(() => {
@@ -112,6 +124,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     })
   }
 
+  // All from the first element on for which 'f' is false.
   fn dropWhile(f: T => Bool): Stream[T] = {
     vl start = _start
     Stream(() => {
@@ -124,6 +137,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     })
   }
 
+  // Pairs of each element with its index, which starts at 0.
   fn zipWithIndex: Stream[(T, Int)] = {
     vl start = _start
     Stream(() => {
@@ -138,7 +152,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     })
   }
 
-  // Ends with the shorter one.
+  // Pairs of the elements of both. It ends with the shorter one.
   fn zip[B](other: Stream[B]): Stream[(T, B)] = {
     vl start = _start
     vl startOther = other._start
@@ -360,6 +374,8 @@ record Stream[out T](_start: () => () => _Next[T]) {
     result.getOrElse(Ok(()))
   }
 
+  // Reads the stream, and goes from 'start' through all elements: 'f' gets the result so far and
+  // the next element, and gives the next result.
   fn foldLeft[B](start: B, f: (B, T) => B): Result[B, Error] = {
     vl next = _start()
     mt value = start
@@ -372,6 +388,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     result.getOrElse(Ok(start))
   }
 
+  // Reads the stream, and gives all of its elements.
   fn toVector(): Result[Vector[T], Error] = {
     vl next = _start()
     mt all = _room[T](0)
@@ -384,7 +401,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     result.getOrElse(Ok(Vector[T]()))
   }
 
-  // Reads no further than the first element.
+  // The first element, or 'None' if there is none. It reads no further than that.
   fn headOption(): Result[T+, Error] = _start()() match {
     case _Item(x)       => Ok(Some(x))
     case _Over(None)    => Ok(None)
@@ -399,6 +416,7 @@ record Stream[out T](_start: () => () => _Next[T]) {
     // haven't been read, and it is cancelled if nobody reads the stream any more.
     fn from[T](work: Outlet[T] => Unit, room: Int = 1): Stream[T] = Stream(() => _sending(work, room))
 
+    // A stream that ends with this error at once.
     fn failed[T](error: Error): Stream[T] = Stream(() => () => _Over(Some(error)))
 
     // 'start', 'f(start)', 'f(f(start))' and so on, without an end.
@@ -548,6 +566,7 @@ private fn _sending[T](work: Outlet[T] => Unit, room: Int): () => _Next[T] = {
 }
 
 extension [T](values: Vector[T]) {
+  // The elements as a stream.
   fn toStream: Stream[T] = _streamOf(values)
 }
 extension [T](channel: Channel[T]) {
@@ -644,7 +663,7 @@ class Topic[T](vl room: Int = 100) {
     if (isClosed) _stop("this Topic is closed, so it takes no more values")
   }
 
-  // How many read it now
+  // How many read it now.
   fn readers: Int = _state.use { s =>
     s.keep(reader => true)
     s.readers.size

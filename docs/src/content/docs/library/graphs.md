@@ -157,3 +157,7 @@ Vector(Vector(1, 2), Vector(3, 4), Vector(5), Vector(6))
 ```
 
 Both are the same for an undirected graph.
+
+## All functions
+
+The API has everything about [`jez.graph`](/jez/api/jez.graph/).

@@ -336,3 +336,7 @@ Vector(16, 32, 64)
 ```
 
 Methods that need all elements, such as `size` or `sum`, never finish without an end. So use `take` or `takeWhile` first. There are no slices.
+
+## All functions
+
+The API has everything about [`Collection`](/jez/api/jez/collection/), [`List`](/jez/api/jez/list/), [`Vector`](/jez/api/jez/vector/), [`Map`](/jez/api/jez/map/) and [`Set`](/jez/api/jez/set/).

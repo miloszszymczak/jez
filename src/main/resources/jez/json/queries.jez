@@ -136,8 +136,10 @@ fn _quotedKey(key: String): String = {
   result + "'"
 }
 
+// A path of JSONPath (RFC 9535) that has been read already, to use it several times.
 record JsonQuery(_segments: Vector[_Segment], _text: String) {
   object {
+    // Reads a path such as '$.orders[?@.price > 5]'.
     fn parse(text: String): Result[JsonQuery, JsonError] = {
       vl reader = _QueryReader(_charactersOf(text))
       vl segments = reader.query()
@@ -158,6 +160,7 @@ record JsonQuery(_segments: Vector[_Segment], _text: String) {
     found.toVector.map(place => (place.text, place.value))
   }
 
+  // The path as a text.
   fn toString: String = _text
 }
 

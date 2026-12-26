@@ -703,3 +703,7 @@ None
 | `keys`, `values` | The keys as a `SortedSet`, or the values as a `Vector` |
 | `headOption`, `last` | The first and the last entry |
 | `toSortedMap` | The same entries as a `SortedMap`, without copying them |
+
+## All functions
+
+The API has everything about [`jez.collections`](/jez/api/jez.collections/).

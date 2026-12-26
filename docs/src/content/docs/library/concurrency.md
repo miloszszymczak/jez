@@ -355,3 +355,7 @@ test.jez:4:1: the program is stuck, because everything waits for something else
 ```
 
 As long as one of them works, sleeps, or waits for `input` or a file, the program goes on.
+
+## All functions
+
+The API has everything about [`Future`](/jez/api/jez/future/), [`Shared`](/jez/api/jez/shared/) and [`Channel`](/jez/api/jez/channel/).

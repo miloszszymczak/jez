@@ -9,21 +9,29 @@ import jez.json.{_Reading, _json_done, _json_start, _readAll}
 import jez.stream.{Stream, _Next, _Item, _Over}
 import jez.time.*
 
-// What the type parameters below require. The compiler checks it by looking at the type.
+// A type parameter that stands for the type of a row: a record, a tuple, or a type for a single
+// column.
 trait _SqlRow
 trait _SqlValue
 
 // The text of a query, in which U+0001 stands for each of the values. The compiler
 // makes one of a text where a 'Sql' is expected: "... where id = $id". So a value
 // is never a part of the text.
+
+// The text of a query with its values. A text becomes one where a 'Sql' is expected, as in
+// 'db.all[User]("select * from users where id = $id")'. The values go to the database separately,
+// so they are never a part of the text.
 record Sql(_text: String, _values: Array[_Value]) {
+  // One text behind the other, with the values of both.
   fn +(other: Sql): Sql = {
     mt parts = _room[Sql](2)
     _push(parts, this)
     _push(parts, other)
     _sqlOf(parts)
   }
+  // Whether there is no text.
   fn isEmpty: Bool = _text.isEmpty
+  // Whether there is a text.
   fn nonEmpty: Bool = !_text.isEmpty
 
   // As the database gets it.
@@ -33,11 +41,13 @@ record Sql(_text: String, _values: Array[_Value]) {
     // Takes any text as it is. Whoever writes the text can do anything in the
     // database, so nothing from outside of the program may be in it.
     fn raw(text: String): Sql = Sql(text, _room[_Value](0))
+    // A text with nothing in it, for parts that a query doesn't always have.
     fn empty: Sql = Sql("", _room[_Value](0))
 
     // The name of a table or a column that is only known while the program runs.
     fn name(text: String): Sql = raw("\"${text.replace("\"", "\"\"")}\"")
 
+    // All parts with 'by' between them.
     fn join(parts: _Items[Sql], by: Sql = Sql(", ", _room[_Value](0))): Sql = {
       mt all = _room[Sql](0)
       for (part : parts._array) {
@@ -99,6 +109,7 @@ fn _jsonValue(text: String): _Value = _Value.Literal(106, text)
 fn _roomForValues(): Array[_Value] = _room[_Value](0)
 fn _manyValues(items: Array[_Value]): _Value = _Value.Many(items)
 
+// The kinds of errors, for programs that treat them differently.
 enum SqlProblem {
   case Connection  // The server can't be reached, or the connection has ended.
   case Refused     // The server doesn't accept the user or the password.
@@ -117,7 +128,8 @@ enum SqlProblem {
   case Other
 }
 
-// 'code' has the five characters that PostgreSQL lists in its appendix A, or is empty.
+// What a database answers if something is wrong. 'code' has the five characters that PostgreSQL
+// lists in its appendix A, or is empty.
 record SqlError(
   problem: SqlProblem,
   message: String,
@@ -175,6 +187,8 @@ trait _Cursor {
   fn _next(): Result[_Rows+, SqlError]
 }
 
+// How much a transaction sees of others that run at the same time. 'Serializable' is as if they ran
+// one after the other, and can end with a 'Conflict'.
 enum Isolation {
   case ReadCommitted, RepeatableRead, Serializable
 }
@@ -190,6 +204,7 @@ class Database(vl _driver: _Driver) {
     Ok(if (rows.size == 0) None else Some(rows[0]))
   }
 
+  // All rows that the query finds.
   fn all[T: _SqlRow](query: Sql): Result[Vector[T], SqlError] =
     _rowsOf[T](_driver._query(query, _sqlFields[T](), 0)?)
 
@@ -218,8 +233,10 @@ class Database(vl _driver: _Driver) {
   // The rows of the table for the record 'T', as the start of a query.
   fn from[T: _SqlTable]: Table[T] = _tableFor[T](_driver)
 
-  // Adds a row to the table for its record, or several. All of them count, or none.
+  // Adds a row to the table for its record, and gives back that it is one.
   fn insert[T: _SqlTable](row: T): Result[Long, SqlError] = _driver._run(_insertion(_sqlTable[T](), _sqlFields[T](), _sqlValues[T](row), 1))
+  // Adds several rows to the table for their record, and gives back how many. All of them count, or
+  // none.
   fn insertAll[T: _SqlTable](rows: _Items[T]): Result[Long, SqlError] = _copyAll[T](_driver, _sqlTable[T](), rows)
 
   // For rows that lack some columns of a table, such as an id that the database chooses.
@@ -256,7 +273,8 @@ class Database(vl _driver: _Driver) {
   fn copyInto[T: _SqlRow](table: String, rows: _Items[T]): Result[Long, SqlError] =
     _copyAll[T](_driver, table.split(".").map(n => _quotedName(n)).join("."), rows)
 
-  // The same for rows that arrive over time. If the stream ends with an error, none count.
+  // The same as 'copyInto' for rows that arrive over time. If the stream ends with an error, none
+  // count.
   fn copyStreamInto[T: _SqlRow](table: String, rows: Stream[T]): Result[Long, Error] = {
     vl next = rows._start()
     vl isOver = _Cell(false)
@@ -290,7 +308,8 @@ class Database(vl _driver: _Driver) {
   // whole. Several programs can do this at once.
   fn migrate(folder: String = "migrations"): Result[Vector[String], Error] = _migrate(this, folder)
 
-  // Tells all who listen to a channel. In a transaction, they hear it when that counts.
+  // Tells all who listen to a channel. Only PostgreSQL has this. In a transaction, they hear it
+  // when that counts.
   fn notify(channel: String, text: String = ""): Result[Unit, SqlError] = if (_driver._dialect != 0) Err(_isMissing("messages")) else {
     mt values = _room[_Value](2)
     _push(values, _Value.Words(channel))
@@ -298,8 +317,9 @@ class Database(vl _driver: _Driver) {
     _driver._run(Sql("select pg_notify(\u0001, \u0001)", values)).map(r => ())
   }
 
-  // What others tell with 'notify', from now on. The stream has a connection of its own.
-  // It ends with an error if that breaks, because nobody knows what was told since then.
+  // What others tell with 'notify', from now on. Only PostgreSQL has this. The stream has a
+  // connection of its own. It ends with an error if that breaks, because nobody knows what was told
+  // since then.
   fn listen(channels: String*): Result[Stream[Notice], SqlError] = {
     vl notices = _driver._listen(channels)?
     Ok(Stream(() => () => notices._next() match {
@@ -315,6 +335,7 @@ class Database(vl _driver: _Driver) {
   fn close(): Unit = _driver._close()
 }
 
+// What someone has told with 'notify'.
 record Notice(channel: String, text: String)
 
 trait _Notices {

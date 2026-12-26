@@ -231,3 +231,7 @@ A `Random` that is passed to a function changes with each use, so two functions 
 The numbers come from ChaCha8, in the form that [Go uses too](https://c2sp.org/chacha8rand). It is a cipher, so nobody can work out the next numbers from earlier ones, and no statistical test is known to find a pattern. Generators such as xoshiro256++ are faster, but their next numbers can be worked out. The difference is about one nanosecond for each number.
 
 A number from `Random(42)` is only as secret as its seed. For keys and passwords, use a library that is made for them.
+
+## All functions
+
+The API has everything about [`jez.math`](/jez/api/jez.math/), [`jez.math.vector`](/jez/api/jez.math.vector/), [`jez.math.precise`](/jez/api/jez.math.precise/) and [`jez.random`](/jez/api/jez.random/).

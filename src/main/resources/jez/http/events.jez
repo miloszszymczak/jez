@@ -8,9 +8,13 @@ import jez.time.*
 // after 'retry', and says the last 'id' in the header 'Last-Event-ID'.
 record Event(data: String, name: String = "message", id: String = "", retry: Duration+ = None)
 
+// Sends server-sent events to a client. Each call gives back whether that is still there.
 class EventSender(vl _out: Sender) {
+  // Whether the client was still there at the last call.
   fn isOpen: Bool = _out.isOpen
+  // Sends an event.
   fn send(event: Event): Bool = _out.send(_eventText(event))
+  // Sends a value as JSON, in an event with this name.
   fn sendJson[T: _Written](value: T, name: String = "message"): Bool = send(Event(value.toJsonBytes.toText.getOrElse(""), name))
 
   // Sends something that clients ignore. After a long silence, this shows whether the

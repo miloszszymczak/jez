@@ -99,3 +99,7 @@ Bob
 ```
 
 You don't have to call `close()`. A file is never left open: once `write` gives `Ok`, the system has the text, even if the program stops right after it. That takes some microseconds for each call. For many small parts, first make one text with `join`.
+
+## All functions
+
+The API has everything about [`jez.io`](/jez/api/jez.io/).

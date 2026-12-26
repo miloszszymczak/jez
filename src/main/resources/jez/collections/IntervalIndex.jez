@@ -3,6 +3,9 @@
 // A span for each key, where the spans can overlap. The table has the span of
 // each key, and a number that tells in which order they were added. The tree
 // finds the spans in some place.
+
+// A span for each key, where the spans can overlap. It finds those that contain something or
+// overlap another one without looking at all of them.
 record IntervalIndex[K, T](
   _table: _Table[K, (Span[T], Long)] = _newTable[K, (Span[T], Long)](0),
   _top: _SpanNode[K, T]+ = None,
@@ -17,7 +20,7 @@ record IntervalIndex[K, T](
     result._items
   }
 
-  // The order of equal starts doesn't count.
+  // Whether both have the same spans for the same keys.
   fn ==(other: IntervalIndex[K, T]): Bool = size == other.size && forall((key, span) => other.get(key) == Some(span))
   fn _hash: Int = {
     mt result = size
@@ -25,9 +28,13 @@ record IntervalIndex[K, T](
     result
   }
 
+  // The span of a key. Stops the program if there is none.
   fn [](key: K): Span[T] = _valueOf(_table, key)[0]
+  // The span of a key, or 'None' if there is none.
   fn get(key: K): Span[T]+ = _valueIn(_table, key).map(_[0])
+  // Whether there is a span for this key.
   fn contains(key: K): Bool = _table._find(key) >= 0
+  // All keys.
   fn keys: Set[K] = _keySet(_table)
 
   // The keys whose spans contain something, with these spans.
@@ -45,6 +52,7 @@ record IntervalIndex[K, T](
     Vector(result._items).filter(pair => !pair[1].isEmpty)
   }
 
+  // The same with this span for the key, instead of the one from before.
   fn updated(key: K, span: Span[T]): IntervalIndex[K, T] = {
     _checkSpan(span)
     // Everything else is read before the table, so that this version doesn't keep it.
@@ -55,8 +63,10 @@ record IntervalIndex[K, T](
     IntervalIndex(table, Some(_inserted(rest, _SpanNode(key, span, next, None, None))), next + 1L)
   }
 
+  // The same as 'updated' for a pair.
   fn append(pair: (K, Span[T])): IntervalIndex[K, T] = updated(pair[0], pair[1])
 
+  // The same without this key.
   fn removed(key: K): IntervalIndex[K, T] =
     if (!contains(key)) this
     else {
@@ -67,6 +77,7 @@ record IntervalIndex[K, T](
       IntervalIndex(table, rest, next)
     }
 
+  // The pairs of both. If both have a key, the span of the other one counts.
   fn +(other: _Items[(K, Span[T])]): IntervalIndex[K, T] = {
     mt result = this
     for (pair : other._array) result = result.append(pair)
@@ -83,6 +94,7 @@ record IntervalIndex[K, T](
   fn _write(name: String): Unit = _writePairs(_fresh, name)
 
   object {
+    // Makes one from pairs. The last pair with a key counts.
     fn from[K, T](pairs: _Items[(K, Span[T])]): IntervalIndex[K, T] = IntervalIndex[K, T]() + pairs
   }
 }

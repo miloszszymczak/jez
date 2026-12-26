@@ -2,6 +2,9 @@
 
 // A set of whole numbers from 0 on, in order, with a bit for each number up to
 // the largest one. The last word is never 0, so each content has only one form.
+
+// A set of whole numbers from 0 on, in order. It takes a bit for each number up to the largest one,
+// so it is small and fast if they aren't far apart.
 record BitSet(_words: Array[Long] = _room[Long](0), _count: Int = 0) extends _Collection[Int], _Sorted[Int] {
   fn size: Int = _count
   fn _expected: Int = _count
@@ -18,8 +21,10 @@ record BitSet(_words: Array[Long] = _room[Long](0), _count: Int = 0) extends _Co
     result
   }
 
+  // Whether both have the same numbers.
   fn ==(other: BitSet): Bool = _count == other._count && _words == other._words
 
+  // Whether this number is in the set.
   fn contains(number: Int): Bool =
     number >= 0 && number / 64 < _words.size && (_get(_words, number / 64) & _bitOf(number)) != 0L
 
@@ -45,6 +50,8 @@ record BitSet(_words: Array[Long] = _room[Long](0), _count: Int = 0) extends _Co
 
   // Here and below, everything else is read before the words, so that this
   // version doesn't keep them.
+
+  // The same with this number too. Stops the program if it is negative.
   fn append(number: Int): BitSet =
     if (contains(number)) this
     else {
@@ -52,6 +59,7 @@ record BitSet(_words: Array[Long] = _room[Long](0), _count: Int = 0) extends _Co
       BitSet(_withBit(_owned(_words), number), count)
     }
 
+  // The same without this number.
   fn removed(number: Int): BitSet =
     if (!contains(number)) this
     else {
@@ -61,6 +69,7 @@ record BitSet(_words: Array[Long] = _room[Long](0), _count: Int = 0) extends _Co
       BitSet(_withoutZeros(words), count)
     }
 
+  // The numbers that are in at least one of the two.
   fn +(other: BitSet): BitSet =
     if (_words.size < other._words.size) other + this
     else {
@@ -83,6 +92,7 @@ record BitSet(_words: Array[Long] = _room[Long](0), _count: Int = 0) extends _Co
     _bitSetOf(_withoutZeros(words))
   }
 
+  // Whether the other one has all numbers of this set.
   fn isSubsetOf(other: BitSet): Bool = {
     mt result = _words.size <= other._words.size
     for (i : 0 until _words.size if _while(result)) result = (_get(_words, i) & ~_get(other._words, i)) == 0L
@@ -101,6 +111,7 @@ record BitSet(_words: Array[Long] = _room[Long](0), _count: Int = 0) extends _Co
   }
 
   object {
+    // Makes one from numbers, of which none can be negative.
     fn from(numbers: _Items[Int]): BitSet = {
       mt words = _room[Long](0)
       for (number : numbers._array) words = _withBit(words, number)

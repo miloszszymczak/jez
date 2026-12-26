@@ -5,15 +5,18 @@
 
 import jez.collections.{MtDisjointSet, MtKeyedQueue}
 
-// Vertices and the edges between them, both in the order in which they were
-// added. It is a collection of its vertices.
+// Vertices and the edges between them, both in the order in which they were added. It is a
+// collection of its vertices. A function that takes a vertex stops the program if the graph doesn't
+// have it.
 record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
   fn size: Int = _data._size
   fn _expected: Int = size
   fn isEmpty: Bool = size == 0
   fn _toArray: Array[V] = _data._places._keys
   fn _fresh: Array[V] = _copy(_data._places._keys)
+  // Whether this vertex is in the graph.
   fn contains(vertex: V): Bool = _data._places._find(vertex) >= 0
+  // Whether each edge goes only from its first to its second vertex.
   fn isDirected: Bool = _data._isDirected
 
   // The order doesn't count.
@@ -46,15 +49,21 @@ record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
     printch(')')
   }
 
+  // All vertices.
   fn vertices: Vector[V] = Vector(_fresh)
+  // All edges, as pairs of vertices.
   fn edges: Vector[(V, V)] = Vector(for (edge : _data._edges._keys) yield (_data._vertex(_fromOf(edge)), _data._vertex(_toOf(edge))))
+  // Whether there is an edge from one vertex to another. In an undirected graph, it is there in
+  // both directions.
   fn hasEdge(from: V, to: V): Bool = {
     vl first = _data._places._find(from)
     vl second = _data._places._find(to)
     first >= 0 && second >= 0 && _data._isConnected(first, second)
   }
 
+  // The vertices to which edges go from this one.
   fn neighbors(vertex: V): Vector[V] = _verticesAt(_get(_data._next, _placeOf(vertex)))
+  // The vertices from which edges go to this one.
   fn predecessors(vertex: V): Vector[V] = _verticesAt(_get(_data._backwards, _placeOf(vertex)))
 
   // How many ends of edges are at a vertex.
@@ -67,18 +76,21 @@ record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
 
   fn _verticesAt(places: Array[Int]): Vector[V] = Vector(for (place : places) yield _data._vertex(place))
 
+  // The same with this vertex too, if it isn't there yet.
   fn addVertex(vertex: V): Graph[V] = {
     vl data = _ownedGraph(_data)
     data._place(vertex)
     Graph(data)
   }
 
+  // The same with this edge too. Vertices that are missing are added.
   fn addEdge(from: V, to: V): Graph[V] = {
     vl data = _ownedGraph(_data)
     data._connect(data._place(from), data._place(to))
     Graph(data)
   }
 
+  // The same with all edges in the other direction.
   fn reversed: Graph[V] =
     if (!isDirected) this
     else {
@@ -95,11 +107,14 @@ record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
     _with(stays)
   }
 
+  // The vertices for which 'f' is true, with the edges between them.
   fn filter(f: V => Bool): Graph[V] = {
     vl stays = for (vertex : _fresh) yield f(vertex)
     _with(stays)
   }
 
+  // The graph of the vertices for which 'f' is true, and that of the others. Edges between the two
+  // are gone.
   fn partition(f: V => Bool): (Graph[V], Graph[V]) = {
     vl stays = for (vertex : _fresh) yield f(vertex)
     vl others = for (one : stays) yield !one
@@ -156,6 +171,7 @@ record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
     _verticesAt(result._items)
   }
 
+  // The vertices that can be reached from this one, which is one of them itself.
   fn reachableFrom(start: V): Set[V] = _setOf(breadthFirst(start)._toArray)
 
   // A path with as few edges as possible, with both ends.
@@ -301,7 +317,9 @@ record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
   }
 
   object {
+    // A graph whose edges go from the first to the second vertex of each pair.
     fn directed[V](edges: _Items[(V, V)]): Graph[V] = Graph(_graphOf(edges._array, true))
+    // A graph whose edges go in both directions.
     fn undirected[V](edges: _Items[(V, V)]): Graph[V] = Graph(_graphOf(edges._array, false))
   }
 }
@@ -309,6 +327,7 @@ record Graph[V](_data: _GraphData[V]) extends _Collection[V], _Keyed[V] {
 // The vertices on the way around. There is an edge from each one to the next
 // one, and from the last one to the first one.
 record Cycle[V](vertices: Vector[V]) extends Error {
+  // All vertices of the cycle, with the first one again at the end.
   fn message: String = {
     mt result = "there is a cycle: "
     for (vertex : vertices) result += "$vertex -> "

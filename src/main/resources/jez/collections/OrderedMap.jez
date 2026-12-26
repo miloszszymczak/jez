@@ -2,6 +2,8 @@
 
 // The table points into the slots, which keep the order of insertion.
 // The slots before the first entry and between entries may be empty.
+
+// A map whose entries stay in the order in which their keys were added.
 record OrderedMap[K, V](
   _table: _Table[K, Int] = _newTable[K, Int](0),
   _slots: Array[(K, V)+] = _room[(K, V)+](0),
@@ -20,20 +22,26 @@ record OrderedMap[K, V](
   }
   fn _write(name: String): Unit = _writePairs(_fresh, name)
 
+  // The value of a key. Stops the program if there is none.
   fn [](key: K): V = get(key) match {
     case Some(value) => value
     case None        => _fail("there is no key '$key'")
   }
 
+  // The value of a key, or 'None' if there is none.
   fn get(key: K): V+ = {
     vl index = _table._find(key)
     if (index < 0) None
     else _get(_slots, _get(_table._values, index)).map(_[1])
   }
 
+  // Whether there is a value for this key.
   fn contains(key: K): Bool = _table._find(key) >= 0
+  // All keys, in their order.
   fn keys: OrderedSet[K] = OrderedSet.from(_fresh.map(_[0]))
+  // The values, in the order of their keys.
   fn values: Vector[V] = Vector(for (pair : _fresh) yield pair[1])
+  // The same pairs as a 'Map', which has no certain order.
   fn toMap: Map[K, V] = _mapOf(_fresh)
 
   fn headOption: (K, V)+ = if (isEmpty) None else _get(_slots, _first)
@@ -42,6 +50,8 @@ record OrderedMap[K, V](
     case None       => _fail("'last' needs at least one element")
   }
 
+  // The same with this value for the key. A key that is there keeps its place, and a new one goes
+  // to the end.
   fn updated(key: K, value: V): OrderedMap[K, V] = {
     vl first = _first
     vl index = _table._find(key)
@@ -60,8 +70,10 @@ record OrderedMap[K, V](
     }
   }
 
+  // The same as 'updated' for a pair.
   fn append(pair: (K, V)): OrderedMap[K, V] = updated(pair[0], pair[1])
 
+  // The same without this key.
   fn removed(key: K): OrderedMap[K, V] = {
     vl index = _table._find(key)
     if (index < 0) this
@@ -88,6 +100,7 @@ record OrderedMap[K, V](
     }
   }
 
+  // The pairs of both. If both have a key, the value of the other one counts.
   fn +(other: _Items[(K, V)]): OrderedMap[K, V] = {
     mt result = this
     for (pair : other._array) result = result.append(pair)
@@ -110,6 +123,7 @@ record OrderedMap[K, V](
   fn drop(count: Int): OrderedMap[K, V] = OrderedMap.from(_dropped(count))
 
   object {
+    // Makes one from pairs. The last pair with a key counts, at the place of the first one.
     fn from[K, V](pairs: _Items[(K, V)]): OrderedMap[K, V] = OrderedMap[K, V]() + pairs
   }
 }

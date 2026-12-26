@@ -115,3 +115,7 @@ A `Future` that waits for the network needs no processor core, so thousands can 
 Several `Future`s can use one connection, for example one that reads and one that writes. If two write at the same time, their bytes can get mixed.
 
 Nothing can wait for the network inside `use` of a `Shared`, because the others need the data in the meantime.
+
+## All functions
+
+The API has everything about [`jez.net`](/jez/api/jez.net/).

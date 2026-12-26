@@ -77,6 +77,15 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: docs/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: sbt
+      - uses: sbt/setup-sbt@v1
+      # The pages about the library are made from its source.
+      - run: sbt "Test/runMain jez.ApiSite"
+        working-directory: .
       - run: npm ci
       - run: npm run build
       - uses: actions/upload-pages-artifact@v5

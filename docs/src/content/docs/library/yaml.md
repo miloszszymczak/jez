@@ -185,3 +185,7 @@ servers:
 - Comments and the layout are only kept by `YamlDocument`.
 - `!!binary` gives the text in Base64, without the line breaks. `!!set` is a map whose values are `null`, `!!omap` a list, and `!!timestamp` a text.
 - A `%YAML` line with another version than 1.2 is accepted, and the text is still read as 1.2.
+
+## All functions
+
+The API has everything about [`jez.yaml`](/jez/api/jez.yaml/).

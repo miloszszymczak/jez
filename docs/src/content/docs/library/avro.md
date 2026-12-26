@@ -185,3 +185,7 @@ fn main(): Unit = run() match {
 0a020a7374617274
 {"x":5,"label":"start"}
 ```
+
+## All functions
+
+The API has everything about [`avro`](/jez/api/avro/).

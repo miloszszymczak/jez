@@ -1,6 +1,7 @@
 // A part of the package 'jez.collections'.
 
-// A map that removes the least recently used entry when it is full.
+// A map with room for 'capacity' entries. When it is full, a new one replaces the entry that nobody
+// has used for the longest time. Its entries are in this order, with that one first.
 class MtLruCache[K, V](vl capacity: Int) extends _Collection[(K, V)], _Keyed[K], _Changeable {
   if (capacity < 1) _stop("the capacity of an MtLruCache must be at least 1")
   private mt _table = _newTable[K, V](0)
@@ -25,18 +26,22 @@ class MtLruCache[K, V](vl capacity: Int) extends _Collection[(K, V)], _Keyed[K],
 
   fn _write(name: String): Unit = _writePairs(_fresh, name)
 
+  // The value of a key, which counts as used now. Stops the program if there is none.
   fn [](key: K): V = {
     vl index = _table._find(key)
     if (index < 0) _fail("there is no key '$key'") else _usedValue(index)
   }
 
+  // The value of a key, which counts as used now, or 'None' if there is none.
   fn get(key: K): V+ = {
     vl index = _table._find(key)
     if (index < 0) None else Some(_usedValue(index))
   }
 
+  // Whether there is a value for this key. This doesn't count as using it.
   fn contains(key: K): Bool = _table._find(key) >= 0
 
+  // The value of a key. If there is none, 'make' gives it, and it stays here for the next time.
   fn getOrAdd(key: K, make: () => V): V = {
     vl index = _table._find(key)
     if (index >= 0) _usedValue(index)
@@ -48,6 +53,7 @@ class MtLruCache[K, V](vl capacity: Int) extends _Collection[(K, V)], _Keyed[K],
     }
   }
 
+  // Sets the value of a key, which counts as used now.
   fn []=(key: K, value: V): Unit = {
     vl index = _table._find(key)
     if (index >= 0) {
@@ -64,11 +70,13 @@ class MtLruCache[K, V](vl capacity: Int) extends _Collection[(K, V)], _Keyed[K],
     }
   }
 
+  // Takes out a key, if it is there.
   fn remove(key: K): Unit = {
     vl index = _table._find(key)
     if (index >= 0) _removeEntry(index)
   }
 
+  // Takes out all keys.
   fn clear(): Unit = {
     _table = _newTable[K, V](0)
     _before = _room[Int](0)

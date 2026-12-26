@@ -9,19 +9,26 @@ record Counter[T](_table: _Table[T, Int] = _newTable[T, Int](0)) extends _Collec
   fn _fresh: Array[(T, Int)] = Array.tabulate(size) { i => (_get(_table._keys, i), _get(_table._values, i)) }
   fn _hash: Int = _hashOf(_table)
   fn _write(name: String): Unit = _writeEntries(_table, name)
+  // Whether both have the same counts.
   fn ==(other: Counter[T]): Bool = _sameTables(_table, other._table)
 
+  // How often this value occurs, or 0 if it doesn't.
   fn [](value: T): Int = _countIn(_table, value)
+  // Whether this value has a count other than 0.
   fn contains(value: T): Bool = _table._find(value) >= 0
+  // All values that have a count.
   fn keys: Set[T] = _keySet(_table)
+  // The counts as a 'Map'.
   fn toMap: Map[T, Int] = Map(_table)
 
+  // The sum of all counts.
   fn total: Int = {
     mt result = 0
     for (count : _table._values) result = _add(result, count)
     result
   }
 
+  // The values with the highest counts, up to this many, and the highest one first.
   fn mostCommon(count: Int): Vector[(T, Int)] =
     if (count > 0 && count <= size / 16) {
       vl best = _largestOf(_table._values, count)
@@ -32,24 +39,28 @@ record Counter[T](_table: _Table[T, Int] = _newTable[T, Int](0)) extends _Collec
     }
     else _sortedBy(pair => pair[1], reverse = true).take(count)
 
+  // Counts a value once more, or this many times.
   fn add(value: T, times: Int = 1): Counter[T] = {
     vl table = _ownedTable(_table)
     _addTo(table, value, times)
     Counter(table)
   }
 
+  // The same without this value, whatever its count was.
   fn removed(value: T): Counter[T] = {
     vl table = _ownedTable(_table)
     table._remove(value)
     Counter(table)
   }
 
+  // The sum of both counts for each value.
   fn +(other: Counter[T]): Counter[T] = {
     vl table = _ownedTable(_table)
     for ((value, count) : other) _addTo(table, value, count)
     Counter(table)
   }
 
+  // The difference of both counts for each value, which can be negative.
   fn -(other: Counter[T]): Counter[T] = {
     vl table = _ownedTable(_table)
     // The smallest 'Int' has no opposite, so this takes the difference and doesn't add '-count'.
@@ -78,6 +89,7 @@ record Counter[T](_table: _Table[T, Int] = _newTable[T, Int](0)) extends _Collec
   }
 
   object {
+    // Counts the elements of a collection.
     fn from[T](values: _Items[T]): Counter[T] = {
       vl table = _newTable[T, Int](0)
       for (value : values._array) _addTo(table, value, 1)

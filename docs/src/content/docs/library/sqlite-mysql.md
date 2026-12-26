@@ -101,3 +101,7 @@ A query as text is in the language of its database. Those from code, such as `db
 `sql` and `print` show a query as it is for PostgreSQL. `first` without a `limit` in the query can read more rows than it returns.
 
 `jez sql` takes the package that fits the address of the database: `postgres://…`, `mysql://…`, `mariadb://…` or `sqlite:shop.db`.
+
+## All functions
+
+The API has everything about [`sqlite`](/jez/api/sqlite/) and [`mysql`](/jez/api/mysql/).

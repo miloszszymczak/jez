@@ -5,15 +5,23 @@
 // The traits here are the types that stand on the right side of a '+' or '-'.
 // What comes out of 'a - b' depends on 'b', which says it as the 'R'.
 
-// What can be added to a date with a time.
+// A 'Duration' or a 'Period': what can be added to a date with a time.
 trait _Length {
   fn _after(start: DateTime): DateTime
   fn _afterZoned(start: Zoned): Zoned
 }
 
+// What can stand behind 'instant -': a 'Duration', which gives an 'Instant', or an 'Instant', which
+// gives a 'Duration'.
 trait _FromInstant[R] { fn _fromInstant(end: Instant): R }
+// What can stand behind 'time -': a 'Duration', which gives a 'Time', or a 'Time', which gives a
+// 'Duration'.
 trait _FromTime[R] { fn _fromTime(end: Time): R }
+// What can stand behind 'dateTime -': a 'Duration' or a 'Period', which give a 'DateTime', or a
+// 'DateTime', which gives a 'Duration'.
 trait _FromDateTime[R] { fn _fromDateTime(end: DateTime): R }
+// What can stand behind 'zoned -': a 'Duration' or a 'Period', which give a 'Zoned', or a 'Zoned',
+// which gives a 'Duration'.
 trait _FromZoned[R] { fn _fromZoned(end: Zoned): R }
 
 private record _TimeError(message: String) extends Error
@@ -37,22 +45,32 @@ fn _fraction(nanos: Int): String =
   else ".${_padded(nanos.toLong, 9)}"
 
 // An exact length. The nanoseconds are from 0 to 999999999, also if the seconds are negative.
+
+// An exact length of time, up to a nanosecond, which can be negative. '90.seconds', '2.hours' and
+// the like make one.
 record Duration(_seconds: Long, _nanos: Int) extends Ordered[Duration],
     _Length, _FromInstant[Instant], _FromTime[Time], _FromDateTime[DateTime], _FromZoned[Zoned] {
+  // The shorter one comes first, and negative ones before that.
   fn compare(other: Duration): Int =
     if (_seconds < other._seconds) -1 else if (_seconds > other._seconds) 1 else _nanos - other._nanos
 
+  // Both lengths together.
   fn +(other: Duration): Duration = _duration(_seconds + other._seconds, _nanos.toLong + other._nanos.toLong)
+  // The difference of both lengths.
   fn -(other: Duration): Duration = _duration(_seconds - other._seconds, _nanos.toLong - other._nanos.toLong)
+  // The same length in the other direction.
   fn -(): Duration = if (_nanos == 0) Duration(0L - _seconds, 0) else Duration(-1L - _seconds, 1000000000 - _nanos)
+  // The length without its sign.
   fn abs: Duration = if (isNegative) -this else this
 
+  // The length this many times.
   fn *(count: Int): Duration = {
     vl times = count.toLong
     if (_seconds != 0L && (if (times < 0L) 0L - times else times) > _longest / (if (_seconds < 0L) 0L - _seconds else _seconds) + 1L) _tooLong()
     _duration(_seconds * times, _nanos.toLong * times)
   }
 
+  // One of this many equal parts.
   fn /(count: Int): Duration = {
     if (count == 0) _stop("a Duration can't be divided by 0")
     vl size = abs
@@ -65,20 +83,28 @@ record Duration(_seconds: Long, _nanos: Int) extends Ordered[Duration],
   fn ratio(other: Duration): Double = _decimal / other._decimal
   fn _decimal: Double = _seconds.toDouble + _nanos.toDouble / 1000000000.0
 
+  // Whether it is no time at all.
   fn isZero: Bool = _seconds == 0L && _nanos == 0
+  // Whether it is less than no time.
   fn isNegative: Bool = _seconds < 0L
 
-  // How many whole units fit into this.
+  // How many whole days of 24 hours fit into this.
   fn toDays: Long = _wholeSeconds / 86400L
+  // How many whole hours fit into this.
   fn toHours: Long = _wholeSeconds / 3600L
+  // How many whole minutes fit into this.
   fn toMinutes: Long = _wholeSeconds / 60L
+  // How many whole seconds fit into this.
   fn toSeconds: Long = _wholeSeconds
+  // How many whole milliseconds fit into this.
   fn toMilliseconds: Long = _wholeSeconds * 1000L + _rest / 1000000L
+  // How many whole microseconds fit into this. Stops the program if that is too much for a 'Long'.
   fn toMicroseconds: Long = {
     vl (whole, rest) = (_wholeSeconds, _rest / 1000L)
     if (!_fitsLong(whole, rest, 9223372036854L, 775807L)) _stop("the microseconds of this Duration don't fit in Long")
     whole * 1000000L + rest
   }
+  // How many nanoseconds this is. Stops the program if that is too much for a 'Long'.
   fn toNanoseconds: Long = {
     vl (whole, rest) = (_wholeSeconds, _rest)
     if (!_fitsLong(whole, rest, 9223372036L, 854775807L)) _stop("the nanoseconds of this Duration don't fit in Long")
@@ -109,9 +135,10 @@ record Duration(_seconds: Long, _nanos: Int) extends Ordered[Duration],
   }
 
   object {
+    // No time at all.
     fn zero: Duration = Duration(0L, 0)
 
-    // Reads the form of ISO 8601. A day in it has 24 hours.
+    // Reads the form of ISO 8601, such as 'PT1H30M'. A day in it has 24 hours.
     fn parse(text: String): Result[Duration, Error] = {
       vl from = _Reader(text)
       vl isNegative = from.sign()
@@ -196,45 +223,74 @@ private fn _decimalSeconds(count: Double): Duration = {
 }
 
 extension (n: Int) {
+  // A 'Duration' of this many nanoseconds.
   fn nanoseconds: Duration = _parts(n.toLong, 1000000000L)
+  // A 'Duration' of this many microseconds.
   fn microseconds: Duration = _parts(n.toLong, 1000000L)
+  // A 'Duration' of this many milliseconds.
   fn milliseconds: Duration = _parts(n.toLong, 1000L)
+  // A 'Duration' of this many seconds.
   fn seconds: Duration = _units(n.toLong, 1L)
+  // A 'Duration' of this many minutes.
   fn minutes: Duration = _units(n.toLong, 60L)
+  // A 'Duration' of this many hours.
   fn hours: Duration = _units(n.toLong, 3600L)
+  // A 'Period' of this many days, which can have 23 or 25 hours.
   fn days: Period = Period(0, n)
+  // A 'Period' of this many weeks.
   fn weeks: Period = _period(0L, n.toLong * 7L)
+  // A 'Period' of this many months.
   fn months: Period = Period(n, 0)
+  // A 'Period' of this many years.
   fn years: Period = _period(n.toLong * 12L, 0L)
 }
 
 extension (n: Long) {
+  // A 'Duration' of this many nanoseconds.
   fn nanoseconds: Duration = _parts(n, 1000000000L)
+  // A 'Duration' of this many microseconds.
   fn microseconds: Duration = _parts(n, 1000000L)
+  // A 'Duration' of this many milliseconds.
   fn milliseconds: Duration = _parts(n, 1000L)
+  // A 'Duration' of this many seconds.
   fn seconds: Duration = _units(n, 1L)
+  // A 'Duration' of this many minutes.
   fn minutes: Duration = _units(n, 60L)
+  // A 'Duration' of this many hours.
   fn hours: Duration = _units(n, 3600L)
 }
 
 extension (n: Double) {
+  // A 'Duration' of this many milliseconds, which can have a fraction.
   fn milliseconds: Duration = _decimalSeconds(n / 1000.0)
+  // A 'Duration' of this many seconds, which can have a fraction.
   fn seconds: Duration = _decimalSeconds(n)
+  // A 'Duration' of this many minutes, which can have a fraction.
   fn minutes: Duration = _decimalSeconds(n * 60.0)
+  // A 'Duration' of this many hours, which can have a fraction.
   fn hours: Duration = _decimalSeconds(n * 3600.0)
 }
 
 // A length in units of the calendar. How long it is depends on where it starts.
 record Period(_months: Int, _days: Int) extends _Length, _FromDateTime[DateTime], _FromZoned[Zoned] {
+  // How many whole years there are in the months.
   fn years: Int = _months / 12
+  // The months that are left besides the years.
   fn months: Int = _months % 12
+  // How many days there are besides the months.
   fn days: Int = _days
+  // All months, also those of the years.
   fn totalMonths: Int = _months
+  // Whether it changes nothing.
   fn isZero: Bool = _months == 0 && _days == 0
 
+  // Both lengths together.
   fn +(other: Period): Period = _period(_months.toLong + other._months.toLong, _days.toLong + other._days.toLong)
+  // The difference of both lengths.
   fn -(other: Period): Period = _period(_months.toLong - other._months.toLong, _days.toLong - other._days.toLong)
+  // The same length in the other direction.
   fn -(): Period = _period(0L - _months.toLong, 0L - _days.toLong)
+  // The length this many times.
   fn *(count: Int): Period = _period(_months.toLong * count.toLong, _days.toLong * count.toLong)
 
   fn _after(start: DateTime): DateTime = DateTime(start.date + this, start.time)
@@ -256,8 +312,10 @@ record Period(_months: Int, _days: Int) extends _Length, _FromDateTime[DateTime]
   }
 
   object {
+    // No months and no days.
     fn zero: Period = Period(0, 0)
 
+    // Reads the form of ISO 8601, such as 'P1Y2M3D' or 'P2W'.
     fn parse(text: String): Result[Period, Error] = {
       vl from = _Reader(text)
       vl isNegative = from.sign()
@@ -294,6 +352,7 @@ private fn _period(months: Long, days: Long): Period = {
 // Measures time from its creation, with a clock that never jumps.
 class Stopwatch {
   private mt _start = _clock_steady()
+  // The time so far.
   fn elapsed: Duration = _parts(_clock_steady() - _start, 1000000000L)
 
   // Returns the time so far, and starts again from zero.

@@ -18,10 +18,12 @@ class DocsSuite extends Databases:
 
   private val folder = Path.of("docs/src/content/docs")
 
+  /** The pages in `api` come from the comments in the library, which `ApiSuite` checks. */
   private val pages: List[Path] =
     // With `JEZ_DOCS=json`, only pages whose path has that in it, to save time.
     val wanted = sys.env.getOrElse("JEZ_DOCS", "")
-    Using.resource(Files.walk(folder))(_.iterator.asScala.filter(_.toString.matches(".*\\.mdx?")).toList.sorted).filter(_.toString.contains(wanted))
+    Using.resource(Files.walk(folder))(_.iterator.asScala.filter(_.toString.matches(".*\\.mdx?")).toList.sorted)
+      .filter(page => page.toString.contains(wanted) && !page.startsWith(folder.resolve("api")))
 
   for page <- pages do
     val blocks = codeBlocks(Files.readString(page))

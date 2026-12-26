@@ -593,3 +593,7 @@ without last
 ```
 
 `skip` only looks at brackets and quotes, so a mistake in what it leaves out stays unnoticed.
+
+## All functions
+
+The API has everything about [`jez.json`](/jez/api/jez.json/).

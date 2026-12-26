@@ -2,6 +2,8 @@
 
 import jez.io.File
 
+// Any value of JSON. 'json.user.name' and 'json.items[0]' go into it, and give 'Missing' if nothing
+// is there.
 enum Json {
   case Null
   case Bool(value: Bool)
@@ -20,6 +22,8 @@ enum Json {
     fn number(digits: String): Result[Json, JsonError] =
       if (_json_is_number(digits)) Json.parse(digits) else Err(JsonError("'$digits' is not a number of JSON", "", 0, 0))
 
+    // Reads any JSON. 'lastWins' allows a key several times in an object, of which the last one
+    // counts.
     fn parse(text: String, lastWins: Bool = false, limits: JsonLimits = JsonLimits()): Result[Json, JsonError] =
       Json.read[Json](text, false, lastWins, limits)
 
@@ -34,7 +38,7 @@ enum Json {
       case None        => _readAll[T](text, _Reading(limits.depth, strict, lastWins))
     }
 
-    // The same for a file.
+    // The same as 'read' for a file.
     fn load[T: _Readable](
       path: String,
       strict: Bool = false,
@@ -45,10 +49,11 @@ enum Json {
       case Err(error) => Err(JsonError(error.message, "", 0, 0))
     }
 
-    // The same for bytes, which have to be a text in UTF-8.
+    // The same as 'parse' for bytes, which have to be a text in UTF-8.
     fn parseBytes(bytes: Bytes, lastWins: Bool = false, limits: JsonLimits = JsonLimits()): Result[Json, JsonError] =
       Json.readBytes[Json](bytes, false, lastWins, limits)
 
+    // The same as 'read' for bytes, which have to be a text in UTF-8.
     fn readBytes[T: _Readable](
       bytes: Bytes,
       strict: Bool = false,
@@ -87,8 +92,9 @@ enum Json {
   // The same as 'Json.read' for a value that has been parsed already.
   fn as[T: _Readable](strict: Bool = false): Result[T, JsonError] = _asAt[T](this, strict, () => "")
 
-  // All elements of a list, or all values of an object, and those that a function wants.
+  // All elements of a list, or all values of an object.
   fn each: JsonPlaces = JsonPlaces(this, JsonPath(_only(_Step.Each)))
+  // All elements of a list, or all values of an object, for which 'test' is true.
   fn where[T: _Readable](test: T => Bool): JsonPlaces = JsonPlaces(this, JsonPath(_only(_stepWhere[T](test))))
 
   // The values of all keys with this name, at any depth.
@@ -111,6 +117,7 @@ enum Json {
       }
     }, false))
 
+  // Takes out what is there. Nothing happens if it is missing.
   fn remove(path: JsonPath): Json = _change(this, path, _Work.Drop)
 
   // Puts a value into a list, before the element that is there.
@@ -128,8 +135,9 @@ enum Json {
   // The values that a JSONPath finds, such as "$.orders[?@.price > 5]".
   fn query(path: String): Result[Vector[Json], JsonError] = JsonQuery.parse(path).map(query => query.valuesIn(this))
 
-  // The changes from this value to another one, as a JSON Patch. 'patch' does the changes of one.
+  // The changes from this value to another one, as a JSON Patch.
   fn diff[T: _Written](other: T): Json = _differences(this, _jsonOf[T](other))
+  // Does the changes of a JSON Patch, all of them or none.
   fn patch(changes: Json): Result[Json, JsonError] = _patched(this, changes)
 
   // The one form that all programs write for the same value, for signatures and hashes.
@@ -172,15 +180,17 @@ enum Json {
   }
 }
 
-// The digits of a number, which are surely right. They print as they are.
+// The digits of a number as they stand in the text. 'Json.number' makes them.
 record JsonDigits(_text: String) {
   fn _write(name: String): Unit = printch(_text)
 }
 
+// How deep a text can be nested and how many bytes it can have, before reading it is an error.
 record JsonLimits(depth: Int = 128, bytes: Int = 2147483647)
 
-// The line is 0 if there was no text, only a 'Json'.
+// What is wrong with a text or a value, and where. 'line' is 0 if there was no text, only a 'Json'.
 record JsonError(reason: String, path: String, line: Int, column: Int) extends Error {
+  // The reason with the path, the line and the column.
   fn message: String = {
     vl place = if (path.isEmpty) reason else "$path: $reason"
     if (line == 0) place else "$place (line $line, column $column)"

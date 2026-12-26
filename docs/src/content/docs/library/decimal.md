@@ -119,3 +119,7 @@ Ok(Payment(2, 12345678901234567890.10))
 
 - Many services send amounts as text, `"amount": "0.10"`. Use a field of the type `String` for these, and `toDecimal`.
 - `Json.parse` keeps the value of a number, but not the zeros at its end. Read into a record if they matter.
+
+## All functions
+
+The API has everything about [`Decimal`](/jez/api/jez/decimal/).

@@ -97,7 +97,7 @@ private object Bodies:
   def shownName(name: String): String = if name == negation then "-" else name
 
   /** The methods of collections whose elements have positions. */
-  private val needsPositions = Set("indexOf", "reversed", "sorted", "distinct")
+  private[typed] val needsPositions = Set("indexOf", "reversed", "sorted", "distinct")
 
   private[typed] val conversions = (Type.wholes ++ List(Type.Half, Type.Float, Type.Double)).map(tpe => s"to${tpe.name}" -> tpe).toMap
 

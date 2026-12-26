@@ -4,8 +4,11 @@
 // makes for each type, in 'JsonCode.scala'. That code calls most functions here.
 // What reads a value gives 'None' after a mistake, and the reader remembers it.
 
-// What the type parameters below require. The compiler checks it by looking at the type.
+// A type parameter that stands for a type that can be written. The compiler makes the code for
+// records, enums, collections and basic types.
 trait _Written
+// A type parameter that stands for a type that can be read. The compiler makes the code for
+// records, enums, collections and basic types.
 trait _Readable
 
 extension [T: _Written](value: T) {
@@ -26,6 +29,7 @@ extension [T: _Written](value: T) {
     Vector(bytes)
   }
 
+  // The value as a 'Json'.
   fn toJsonValue: Json = _makeJson[T](value)
 }
 

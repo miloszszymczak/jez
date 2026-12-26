@@ -206,3 +206,7 @@ Name? Bye
 ```
 
 Here the input was empty. The question can be left out. The end of the line isn't part of the result. Bytes that aren't text in UTF-8 become `�`.
+
+## All functions
+
+The API has everything about [`String`](/jez/api/jez/string/) and [`Char`](/jez/api/jez/char/).

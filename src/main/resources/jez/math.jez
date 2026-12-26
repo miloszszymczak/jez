@@ -38,11 +38,14 @@ import jez.math.precise.{
   logGamma as _logGamma
 }
 
+// The length of half a circle with the radius 1.
 vl pi = 3.141592653589793
+// The base of the natural logarithm.
 vl e = 2.718281828459045
 
 // Any number
 
+// The number without its sign.
 fn abs[T: _Number](x: T): T =
   if (_isDecimal[T]()) _llvm_fabs(x)
   else if (!_isLess(x, _convert[T](0))) x
@@ -58,18 +61,19 @@ fn sign[T: _Number](x: T): T = {
   if (_isLess(zero, x)) _convert[T](1) else if (_isLess(x, zero)) _convert[T](-1) else x
 }
 
-// A decimal that is not a number wins, and -0.0 comes before 0.0.
+// The smaller number. A decimal that is not a number wins, and -0.0 comes before 0.0.
 fn min[T: _Number](a: T, b: T): T =
   if (_isDecimal[T]()) _llvm_minimum(a, b)
   else if (_isLess(b, a)) b
   else a
 
+// The larger number. A decimal that is not a number wins, and -0.0 comes before 0.0.
 fn max[T: _Number](a: T, b: T): T =
   if (_isDecimal[T]()) _llvm_maximum(a, b)
   else if (_isLess(a, b)) b
   else a
 
-// Keeps a number between two others.
+// The closest number to 'x' from 'low' to 'high'.
 fn clamp[T: _Number](x: T, low: T, high: T): T = {
   if (_isLess(high, low) || _isNaN(low) || _isNaN(high)) _stop("'clamp' needs a range, but got $low to $high")
   if (_isLess(x, low)) low else if (_isLess(high, x)) high else x
@@ -90,28 +94,35 @@ fn lcm[T: _Integer](a: T, b: T): T =
 // What happens when a result is too big. '+', '-' and '*' stop a development build, and
 // drop the highest bits in a release build. These do the same in both.
 
-// Drops the highest bits, as hashes and counters that start again need it.
+// The sum, which starts again at the other end of the type if it is too big. Hashes and counters
+// need that.
 fn wrappingAdd[T: _Integer](a: T, b: T): T = _convert[T](_convert[Long](a) + _convert[Long](b))
+// The difference, which starts again at the other end of the type if it doesn't fit.
 fn wrappingSubtract[T: _Integer](a: T, b: T): T = _convert[T](_convert[Long](a) - _convert[Long](b))
+// The product without the bits that don't fit.
 fn wrappingMultiply[T: _Integer](a: T, b: T): T = _convert[T](_convert[Long](a) * _convert[Long](b))
 
-// 'None' if the result doesn't fit.
+// The sum, or 'None' if it doesn't fit.
 fn checkedAdd[T: _Integer](a: T, b: T): T+ = {
   vl (x, y) = (_convert[Long](a), _convert[Long](b))
   _ifFits[T](x + y, !_addsTooMuch(x, y))
 }
+// The difference, or 'None' if it doesn't fit.
 fn checkedSubtract[T: _Integer](a: T, b: T): T+ = {
   vl (x, y) = (_convert[Long](a), _convert[Long](b))
   _ifFits[T](x - y, !_subtractsTooMuch(x, y))
 }
+// The product, or 'None' if it doesn't fit.
 fn checkedMultiply[T: _Integer](a: T, b: T): T+ = {
   vl (x, y) = (_convert[Long](a), _convert[Long](b))
   _ifFits[T](x * y, !_multipliesTooMuch(x, y))
 }
 
-// The highest or the lowest number of the type if the result doesn't fit.
+// The sum, or the highest or the lowest number of the type if it doesn't fit.
 fn saturatingAdd[T: _Integer](a: T, b: T): T = checkedAdd(a, b).getOrElse(_end[T](_convert[Long](a) > 0L))
+// The difference, or the highest or the lowest number of the type if it doesn't fit.
 fn saturatingSubtract[T: _Integer](a: T, b: T): T = checkedSubtract(a, b).getOrElse(_end[T](_convert[Long](a) >= 0L))
+// The product, or the highest or the lowest number of the type if it doesn't fit.
 fn saturatingMultiply[T: _Integer](a: T, b: T): T = checkedMultiply(a, b).getOrElse(_end[T]((_convert[Long](a) > 0L) == (_convert[Long](b) > 0L)))
 
 private fn _addsTooMuch(a: Long, b: Long): Bool = ((a ^ (a + b)) & (b ^ (a + b))) < 0L
@@ -135,62 +146,97 @@ private fn _end[T](isHighest: Bool): T = {
 
 // Roots, powers and logarithms
 
+// The square root. Stops the program for a negative number.
 fn sqrt[T: _Decimal](x: T): T = _answer("sqrt", x, _llvm_sqrt(x))
+// The number whose third power is 'x'.
 fn cbrt[T: _Decimal](x: T): T = _cbrt(x)
+// 'x' to the power of 'exponent'.
 fn pow[T: _Decimal](x: T, exponent: T): T = _pow(x, exponent)
 // The longest side of a triangle with a right angle.
 fn hypot[T: _Decimal](a: T, b: T): T = _hypot(a, b)
+// 'e' to the power of 'x'.
 fn exp[T: _Decimal](x: T): T = _exp(x)
+// 2 to the power of 'x'.
 fn exp2[T: _Decimal](x: T): T = _exp2(x)
+// 10 to the power of 'x'.
 fn exp10[T: _Decimal](x: T): T = _exp10(x)
-// 'exp(x) - 1' and 'log(1 + x)', which are also precise for an 'x' close to 0.
+// 'exp(x) - 1', which is also precise for an 'x' close to 0.
 fn expm1[T: _Decimal](x: T): T = _expm1(x)
+// 'log(1 + x)', which is also precise for an 'x' close to 0.
 fn log1p[T: _Decimal](x: T): T = _log1p(x)
+// The natural logarithm, to the base 'e'.
 fn log[T: _Decimal](x: T): T = _log(x)
+// The logarithm to the base 2.
 fn log2[T: _Decimal](x: T): T = _log2(x)
+// The logarithm to the base 10.
 fn log10[T: _Decimal](x: T): T = _log10(x)
 
 // Angles, in radians
 
+// The sine of an angle in radians.
 fn sin[T: _Decimal](x: T): T = _sin(x)
+// The cosine of an angle in radians.
 fn cos[T: _Decimal](x: T): T = _cos(x)
+// The tangent of an angle in radians.
 fn tan[T: _Decimal](x: T): T = if (_isFloat[T]()) _tan(x) else _answer("tan", x, _c_tan(x))
+// The angle from -pi/2 to pi/2 with this sine.
 fn asin[T: _Decimal](x: T): T = _asin(x)
+// The angle from 0 to pi with this cosine.
 fn acos[T: _Decimal](x: T): T = _acos(x)
+// The angle from -pi/2 to pi/2 with this tangent.
 fn atan[T: _Decimal](x: T): T = _atan(x)
 // The angle of the point (x, y), from -pi to pi.
 fn atan2[T: _Decimal](y: T, x: T): T = _atan2(y, x)
+// An angle in degrees as one in radians.
 fn toRadians[T: _Decimal](degrees: T): T = _convert[T](_convert[Double](degrees) * (pi / 180))
+// An angle in radians as one in degrees.
 fn toDegrees[T: _Decimal](radians: T): T = _convert[T](_convert[Double](radians) * (180 / pi))
 
-// Angles in half turns: 'sinpi(x)' is 'sin(pi * x)' without the error in 'pi'.
+// The sine of an angle in half turns: 'sin(pi * x)' without the error in 'pi'.
 fn sinpi[T: _Decimal](x: T): T = _sinpi(x)
+// The cosine of an angle in half turns: 'cos(pi * x)' without the error in 'pi'.
 fn cospi[T: _Decimal](x: T): T = _cospi(x)
+// The tangent of an angle in half turns: 'tan(pi * x)' without the error in 'pi'.
 fn tanpi[T: _Decimal](x: T): T = _tanpi(x)
 
 // Hyperbolic functions
 
+// The hyperbolic sine.
 fn sinh[T: _Decimal](x: T): T = _sinh(x)
+// The hyperbolic cosine.
 fn cosh[T: _Decimal](x: T): T = _cosh(x)
+// The hyperbolic tangent, from -1 to 1.
 fn tanh[T: _Decimal](x: T): T = _tanh(x)
+// The number with this hyperbolic sine.
 fn asinh[T: _Decimal](x: T): T = _asinh(x)
+// The number from 0 on with this hyperbolic cosine. 'x' has to be at least 1.
 fn acosh[T: _Decimal](x: T): T = _acosh(x)
+// The number with this hyperbolic tangent.
 fn atanh[T: _Decimal](x: T): T = _atanh(x)
 
 // Statistics
 
+// The error function: the chance that a normally distributed number with the deviation 'sqrt(0.5)'
+// is closer to its mean than 'x'.
 fn erf[T: _Decimal](x: T): T = _erf(x)
+// '1 - erf(x)', which is also precise if that is close to 0.
 fn erfc[T: _Decimal](x: T): T = _erfc(x)
+// The gamma function, which is '(x - 1)!' for whole numbers.
 fn gamma[T: _Decimal](x: T): T = _gamma(x)
+// The natural logarithm of the size of 'gamma(x)', which doesn't get too big so soon.
 fn logGamma[T: _Decimal](x: T): T = _logGamma(x)
 
 // Rounding
 
+// The next whole number down.
 fn floor[T: _Decimal](x: T): T = _llvm_floor(x)
+// The next whole number up.
 fn ceil[T: _Decimal](x: T): T = _llvm_ceil(x)
+// The number without its fraction.
 fn trunc[T: _Decimal](x: T): T = _llvm_trunc(x)
 
-// A half goes away from 0. What is too big for a Long becomes the closest one.
+// The closest whole number. A half goes away from 0. What is too big for a 'Long' becomes the
+// closest one.
 fn round[T: _Decimal](x: T): Long = {
   if (_isNaN(x)) _stop("'round' has no result for $x")
   _convert[Long](_llvm_round(x))

@@ -3,6 +3,7 @@
 // 'Date(...)' in a program calls '_create', which checks the numbers. In the
 // library it creates the record at once.
 
+// A day of the week. Monday is the first one.
 enum Weekday extends Ordered[Weekday] {
   case Monday, Tuesday, Wednesday, Thursday, Friday, Saturday, Sunday
 
@@ -16,7 +17,9 @@ enum Weekday extends Ordered[Weekday] {
     case Weekday.Saturday  => 6
     case Weekday.Sunday    => 7
   }
+  // Whether it is Saturday or Sunday.
   fn isWeekend: Bool = number > 5
+  // The difference of both numbers, so Monday comes first.
   fn compare(other: Weekday): Int = number - other.number
 }
 
@@ -31,6 +34,7 @@ private fn _weekday(number: Int): Weekday =
 
 // A day of the calendar that is used today, also for the time before it was introduced.
 record Date(year: Int, month: Int, day: Int) extends Ordered[Date] {
+  // The earlier date comes first.
   fn compare(other: Date): Int =
     if (year != other.year) year - other.year else if (month != other.month) month - other.month else day - other.day
 
@@ -42,6 +46,7 @@ record Date(year: Int, month: Int, day: Int) extends Ordered[Date] {
     vl moved = _dateIn(newYear.toInt, _floorMod(months, 12L).toInt + 1, day)
     if (period._days == 0) moved else _dateAt(moved._days.toLong + period._days.toLong)
   }
+  // The date this long before. Months come first, as for '+'.
   fn -(period: Period): Date = this + -period
 
   // What has to be added to this to get the other date.
@@ -58,6 +63,7 @@ record Date(year: Int, month: Int, day: Int) extends Ordered[Date] {
       Period(months, end._days - start._days)
     }
   }
+  // How many days later the other date is. It is negative if that is earlier.
   fn daysUntil(end: Date): Int = end._days - _days
 
   // Every date from this one to the last one before 'end'.
@@ -66,38 +72,51 @@ record Date(year: Int, month: Int, day: Int) extends Ordered[Date] {
     for (i : 0 until daysUntil(end)) yield _rawDate(first + i)
   }
 
+  // The day of the week.
   fn weekday: Weekday = _weekday(_floorMod(_days.toLong + 3L, 7L).toInt + 1)
+  // The number of the day in its year, from 1 on.
   fn dayOfYear: Int = _days - _daysOf(year, 1, 1) + 1
+  // Whether the year has 366 days.
   fn isLeapYear: Bool = _isLeap(year)
+  // How many days the month has.
   fn daysInMonth: Int = _monthSize(year, month)
 
-  // Weeks start on Monday. The first one of a year has its first Thursday, so
-  // the days around New Year can belong to a week of another year.
+  // The number of the week in 'weekYear', as in ISO 8601. Weeks start on Monday. The first one of a
+  // year has its first Thursday, so the days around New Year can belong to a week of another year.
   fn week: Int = (_thursday.dayOfYear - 1) / 7 + 1
+  // The year that 'week' belongs to.
   fn weekYear: Int = _thursday.year
   private fn _thursday: Date = _rawDate(_days + 4 - weekday.number)
 
+  // The same day in another year. February 29 becomes February 28 if that has none.
   fn withYear(year: Int): Date = {
     _checkYear(year.toLong)
     _dateIn(year, month, day)
   }
+  // The same day in another month, or its last one if that month is shorter.
   fn withMonth(month: Int): Date = {
     if (month < 1 || month > 12) _stop("there is no month $month")
     _dateIn(year, month, day)
   }
+  // Another day of the same month. Stops the program if the month doesn't have it.
   fn withDay(day: Int): Date = _checkedDate(year, month, day)
+  // The first day of the month.
   fn firstOfMonth: Date = Date(year, month, 1)
+  // The last day of the month.
   fn lastOfMonth: Date = Date(year, month, daysInMonth)
 
-  // The closest one after or before this day.
+  // The first such day of the week after this date.
   fn next(weekday: Weekday): Date = _dateAt(_days.toLong + _floorMod((weekday.number - this.weekday.number - 1).toLong, 7L) + 1L)
+  // The last such day of the week before this date.
   fn previous(weekday: Weekday): Date = _dateAt(_days.toLong - _floorMod((this.weekday.number - weekday.number - 1).toLong, 7L) - 1L)
 
+  // This day at a time.
   fn at(time: Time): DateTime = DateTime(this, time)
 
   // The first moment of the day, which is not midnight if the clocks change then.
   fn startIn(zone: Zone): Zoned = _startOfDay(this, zone)
 
+  // The date as a text by a pattern, such as 'd MMMM yyyy'. 'names' has the words of the language.
   fn format(pattern: String, names: Names = Names()): String = _formatted(pattern, "Date", at(Time(0, 0, 0, 0)), None, names)
 
   // Days since 1970-01-01.
@@ -106,11 +125,15 @@ record Date(year: Int, month: Int, day: Int) extends Ordered[Date] {
 
   object {
     fn _create(year: Int, month: Int, day: Int): Date = _checkedDate(year, month, day)
+    // The date with these numbers, or an error if there is none. 'Date(2026, 2, 30)' stops the
+    // program instead.
     fn of(year: Int, month: Int, day: Int): Result[Date, Error] = {
       vl problem = _dateProblem(year, month, day)
       if (problem.isEmpty) Ok(Date(year, month, day)) else _wrong(problem)
     }
+    // The date that it is now in a time zone.
     fn today(zone: Zone = Zone.system): Date = Instant.now().in(zone).date
+    // Reads a date such as '2026-12-24', or one in the form of a pattern.
     fn parse(text: String, pattern: String = "", names: Names = Names()): Result[Date, Error] = _parsed(text, pattern, "Date", names).flatMap(f => f.date)
     // The same without a pattern, but faster.
     fn _parse(text: String): Result[Date, Error] = _isoDate(text, true) match {
@@ -180,6 +203,7 @@ fn _dateAt(days: Long): Date = {
 
 // A time of day, up to a nanosecond.
 record Time(hour: Int, minute: Int, second: Int, nanosecond: Int) extends Ordered[Time], _FromTime[Duration] {
+  // The earlier time comes first.
   fn compare(other: Time): Int = if (_seconds != other._seconds) _seconds - other._seconds else nanosecond - other.nanosecond
 
   // Goes on from midnight.
@@ -188,13 +212,18 @@ record Time(hour: Int, minute: Int, second: Int, nanosecond: Int) extends Ordere
     _timeAt(_floorMod(_seconds.toLong + duration._seconds % 86400L + nanos / 1000000000L, 86400L).toInt, (nanos % 1000000000L).toInt)
   }
 
-  // Another time, or a Duration.
+  // 'time - duration' is the time that long before, across midnight if it has to be. 'time - other'
+  // is the 'Duration' between the two.
   fn -[R](other: _FromTime[R]): R = other._fromTime(this)
   fn _fromTime(end: Time): Duration = _duration((end._seconds - _seconds).toLong, (end.nanosecond - nanosecond).toLong)
 
+  // The same with another hour.
   fn withHour(hour: Int): Time = _checkedTime(hour, minute, second, nanosecond)
+  // The same with another minute.
   fn withMinute(minute: Int): Time = _checkedTime(hour, minute, second, nanosecond)
+  // The same with another second.
   fn withSecond(second: Int): Time = _checkedTime(hour, minute, second, nanosecond)
+  // The same with another nanosecond.
   fn withNanosecond(nanosecond: Int): Time = _checkedTime(hour, minute, second, nanosecond)
 
   // The last multiple of a length since midnight, such as the quarter of an hour in which this is.
@@ -205,6 +234,7 @@ record Time(hour: Int, minute: Int, second: Int, nanosecond: Int) extends Ordere
     _timeAt((result / 1000000000L).toInt, (result % 1000000000L).toInt)
   }
 
+  // The time as a text by a pattern, such as 'HH:mm'. 'names' has the words of the language.
   fn format(pattern: String, names: Names = Names()): String = _formatted(pattern, "Time", DateTime(Date(1970, 1, 1), this), None, names)
 
   fn _seconds: Int = hour * 3600 + minute * 60 + second
@@ -212,12 +242,17 @@ record Time(hour: Int, minute: Int, second: Int, nanosecond: Int) extends Ordere
 
   object {
     fn _create(hour: Int, minute: Int, second: Int = 0, nanosecond: Int = 0): Time = _checkedTime(hour, minute, second, nanosecond)
+    // The time with these numbers, or an error if there is none. 'Time(25, 0)' stops the program
+    // instead.
     fn of(hour: Int, minute: Int, second: Int = 0, nanosecond: Int = 0): Result[Time, Error] = {
       vl problem = _timeProblem(hour, minute, second, nanosecond)
       if (problem.isEmpty) Ok(Time(hour, minute, second, nanosecond)) else _wrong(problem)
     }
+    // The start of the day, 00:00.
     fn midnight: Time = Time(0, 0, 0, 0)
+    // 12:00.
     fn noon: Time = Time(12, 0, 0, 0)
+    // Reads a time such as '18:30' or '18:30:15.250', or one in the form of a pattern.
     fn parse(text: String, pattern: String = "", names: Names = Names()): Result[Time, Error] = _parsed(text, pattern, "Time", names).flatMap(f => f.time)
     // The same without a pattern, but faster.
     fn _parse(text: String): Result[Time, Error] = _isoTime(text, 0, false) match {
@@ -244,24 +279,35 @@ private fn _timeAt(seconds: Int, nanos: Int): Time = Time(seconds / 3600, second
 
 // What a calendar and a clock on the wall show. Without a zone, it is no certain moment.
 record DateTime(date: Date, time: Time) extends Ordered[DateTime], _FromDateTime[Duration] {
+  // The earlier one comes first.
   fn compare(other: DateTime): Int = if (date != other.date) date.compare(other.date) else time.compare(other.time)
 
+  // The year of the date.
   fn year: Int = date.year
+  // The month of the date, from 1 on.
   fn month: Int = date.month
+  // The day of the month, from 1 on.
   fn day: Int = date.day
+  // The hour of the time, from 0 to 23.
   fn hour: Int = time.hour
+  // The minute of the time, from 0 to 59.
   fn minute: Int = time.minute
+  // The second of the time, from 0 to 59.
   fn second: Int = time.second
+  // The part of the second, in nanoseconds.
   fn nanosecond: Int = time.nanosecond
+  // The day of the week.
   fn weekday: Weekday = date.weekday
 
-  // A Duration or a Period.
+  // The date and time this 'Duration' or 'Period' later.
   fn +(length: _Length): DateTime = length._after(this)
 
-  // Another DateTime, a Duration or a Period.
+  // With a 'Duration' or a 'Period', the date and time that long before. With another 'DateTime',
+  // the 'Duration' between the two.
   fn -[R](other: _FromDateTime[R]): R = other._fromDateTime(this)
   fn _fromDateTime(end: DateTime): Duration = _duration(end._local - _local, (end.time.nanosecond - time.nanosecond).toLong)
 
+  // The last multiple of a length since midnight, such as the quarter of an hour in which this is.
   fn floor(step: Duration): DateTime = DateTime(date, time.floor(step))
 
   // The moment at which clocks in the zone show this. When they are turned
@@ -272,6 +318,8 @@ record DateTime(date: Date, time: Time) extends Ordered[DateTime], _FromDateTime
   // An error if there isn't exactly one such moment.
   fn inExactly(zone: Zone): Result[Zoned, Error] = _zonedExactly(this, zone)
 
+  // The date and the time as a text by a pattern, such as 'd.M.yyyy HH:mm'. 'names' has the words
+  // of the language.
   fn format(pattern: String, names: Names = Names()): String = _formatted(pattern, "DateTime", this, None, names)
 
   // The seconds since 1970, as if it was in UTC.
@@ -279,7 +327,9 @@ record DateTime(date: Date, time: Time) extends Ordered[DateTime], _FromDateTime
   fn _write(name: String): Unit = printch(_dateTimeText(this, false))
 
   object {
+    // What clocks in a time zone show now.
     fn now(zone: Zone = Zone.system): DateTime = Instant.now().in(zone).dateTime
+    // Reads a text such as '2026-12-24T18:30', or one in the form of a pattern.
     fn parse(text: String, pattern: String = "", names: Names = Names()): Result[DateTime, Error] = _parsed(text, pattern, "DateTime", names).flatMap(f => f.dateTime)
     // The same without a pattern, but faster.
     fn _parse(text: String): Result[DateTime, Error] = _isoDateTime(text, false) match {

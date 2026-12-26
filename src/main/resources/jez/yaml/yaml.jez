@@ -7,8 +7,11 @@ import jez.json.{
 }
 import jez.io.File
 
+// How deep a text can be nested, how many bytes it can have, and how many all of its aliases
+// together can stand for, before reading it is an error.
 record YamlLimits(depth: Int = 128, bytes: Int = 2147483647, aliasBytes: Int = 10000000)
 
+// Reads YAML.
 object Yaml {
   // The one document of a text. An empty text is 'null'.
   fn parse(text: String, strict: Bool = false, lastWins: Bool = false, limits: YamlLimits = YamlLimits()): Result[Json, JsonError] =
@@ -22,7 +25,7 @@ object Yaml {
     limits: YamlLimits = YamlLimits()
   ): Result[T, JsonError] = _single[T](text, strict, limits, open => _readFrom[T](open, 0, strict, lastWins))
 
-  // The same for a file.
+  // The same as 'read' for a file.
   fn load[T: _Readable](
     path: String,
     strict: Bool = false,
@@ -51,6 +54,7 @@ object Yaml {
   fn parseAll(text: String, strict: Bool = false, lastWins: Bool = false, limits: YamlLimits = YamlLimits()): Result[Vector[Json], JsonError] =
     Yaml.readAll[Json](text, strict, lastWins, limits)
 
+  // All documents of a text as values of a type.
   fn readAll[T: _Readable](
     text: String,
     strict: Bool = false,
@@ -145,20 +149,24 @@ fn _readFrom[T](open: _Open, document: Int, strict: Bool, lastWins: Bool): Resul
 // A document that keeps its comments and its layout when it is changed.
 record YamlDocument(_text: String, json: Json) {
   object {
+    // Reads a text to change it.
     fn parse(text: String, limits: YamlLimits = YamlLimits()): Result[YamlDocument, JsonError] =
       Yaml.parse(text, limits = limits).map(json => YamlDocument(text, json))
   }
 
+  // The text of the document.
   fn toString: String = _text
   fn _write(name: String): Unit = printch(_text)
+  // The same as 'Yaml.read' for this document.
   fn as[T: _Readable](strict: Bool = false): Result[T, JsonError] = json.as[T](strict)
 
-  // The same functions as in 'Json'.
+  // Puts a value there. Objects on the way that are missing are made.
   fn set[T: _Written](path: JsonPath, value: T): YamlDocument = {
     vl made = _jsonOf[T](value)
     _putEach(this, path, true, _ => made)
   }
 
+  // Changes what is there. Nothing happens if it is missing.
   fn update[T: _Readable](path: JsonPath, change: T => T): YamlDocument =
     _putEach(this, path, false, found => _fromJson[T](found, false) match {
       case Ok(value) => _jsonOf[T](change(value))
@@ -168,6 +176,7 @@ record YamlDocument(_text: String, json: Json) {
       }
     })
 
+  // Takes out what is there. Nothing happens if it is missing.
   fn remove(path: JsonPath): YamlDocument = {
     vl places = _trails(json, path, false)
     mt document = this
@@ -179,6 +188,7 @@ record YamlDocument(_text: String, json: Json) {
     _checked(document, path)
   }
 
+  // Puts a value into a list, before the element that is there.
   fn insert[T: _Written](path: JsonPath, value: T): YamlDocument = {
     vl made = _jsonOf[T](value)
     // This stops if there is no such place.
@@ -193,6 +203,7 @@ record YamlDocument(_text: String, json: Json) {
     _checked(YamlDocument(document._text, wanted), path)
   }
 
+  // Adds a value to the end of a list, which is made if it is missing.
   fn append[T: _Written](path: JsonPath, value: T): YamlDocument = {
     vl made = _jsonOf[T](value)
     vl places = _trails(json, path, true)

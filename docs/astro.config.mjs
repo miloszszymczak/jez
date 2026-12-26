@@ -66,6 +66,8 @@ export default defineConfig({
             'library/random-math',
           ],
         },
+        // `sbt "Test/runMain jez.ApiSite"` writes these pages.
+        { label: 'API', collapsed: true, items: [{ autogenerate: { directory: 'api', collapsed: true } }] },
       ],
     }),
   ],

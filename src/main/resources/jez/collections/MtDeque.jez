@@ -1,6 +1,9 @@
 // A part of the package 'jez.collections'.
 
 // The front is in reverse order, so both ends grow at the end of an array.
+
+// A row of elements that can grow and shrink at both ends. With a 'limit', a new element at one end
+// pushes out the one at the other end once it is full.
 class MtDeque[T](vl limit: Int = 2147483647) extends _Collection[T], _Changeable {
   if (limit < 1) _stop("the limit of an MtDeque must be at least 1")
   private mt _front = _room[T](0)
@@ -20,12 +23,14 @@ class MtDeque[T](vl limit: Int = 2147483647) extends _Collection[T], _Changeable
   fn headOption: T+ = if (isEmpty) None else Some(this[0])
   fn last: T = if (isEmpty) _fail("'last' needs at least one element") else this[-1]
 
+  // The element at an index, where -1 is the last one.
   fn [](index: Int): T = {
     vl position = _position(index, size)
     vl front = _front.size
     if (position < front) _get(_front, front - 1 - position) else _get(_back, position - front)
   }
 
+  // Puts another element at an index.
   fn []=(index: Int, value: T): Unit = {
     vl position = _position(index, size)
     vl front = _front.size
@@ -39,12 +44,14 @@ class MtDeque[T](vl limit: Int = 2147483647) extends _Collection[T], _Changeable
     }
   }
 
+  // Puts an element at the end.
   fn add(value: T): Unit = {
     if (size == limit) { removeHead(); () }
     if (!_isOnly(_back)) _back = _roomyCopy(_back)
     _push(_back, value)
   }
 
+  // Puts an element at the front.
   fn addFirst(value: T): Unit = {
     if (size == limit) { removeLast(); () }
     if (!_isOnly(_front)) _front = _roomyCopy(_front)
@@ -71,17 +78,23 @@ class MtDeque[T](vl limit: Int = 2147483647) extends _Collection[T], _Changeable
     _popDeque(_back)
   }
 
+  // Takes out the first element. Stops the program if there is none.
   fn removeHead(): T = if (isEmpty) _fail("'removeHead' needs at least one element") else _takeHead()
+  // Takes out the last element. Stops the program if there is none.
   fn removeLast(): T = if (isEmpty) _fail("'removeLast' needs at least one element") else _takeLast()
+  // Takes out the first element, or gives 'None' if there is none.
   fn removeHeadOption(): T+ = if (isEmpty) None else Some(_takeHead())
+  // Takes out the last element, or gives 'None' if there is none.
   fn removeLastOption(): T+ = if (isEmpty) None else Some(_takeLast())
 
+  // Takes out all elements.
   fn clear(): Unit = {
     _front = _room[T](0)
     _back = _room[T](0)
   }
 
   object {
+    // Makes one without a limit from the elements of a collection.
     fn from[T](values: _Items[T]): MtDeque[T] = {
       vl result = MtDeque[T]()
       for (value : values._array) result.add(value)

@@ -88,3 +88,7 @@ Array(1, 2, 3)
 Array(30, 10, 20)
 Array(1, 2)
 ```
+
+## All functions
+
+The API has everything about [`Array`](/jez/api/jez/array/).

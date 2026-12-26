@@ -2,7 +2,8 @@
 
 import jez.math.precise.log
 
-// Each seed gives its own numbers, always in the same order and the same on every system.
+// Random numbers. Each seed gives its own ones, always in the same order and the same on every
+// system. 'Random.int(1 to 6)' and the like need no seed: they start differently each time.
 class Random(seed: Long, _isFromSystem: Bool = false) {
   // 124 random numbers, and what the next ones are made from.
   private vl _numbers = Array.fill(128, 0L)
@@ -18,7 +19,7 @@ class Random(seed: Long, _isFromSystem: Bool = false) {
     (range._start.toLong + _below(count) * step).toInt
   }
 
-  // Any Long.
+  // Any 'Long'.
   fn long(): Long = {
     if (_used == 124) {
       _random_fill(_numbers)
@@ -46,6 +47,8 @@ class Random(seed: Long, _isFromSystem: Bool = false) {
   }
 
   // Normally distributed. This is the polar method of Marsaglia.
+
+  // A normally distributed number, around this mean and with this standard deviation.
   fn normal(mean: Double = 0.0, deviation: Double = 1.0): Double = {
     if (!(deviation >= 0.0)) _stop("a deviation must be at least 0, not $deviation")
     mt x = 0.0
@@ -58,6 +61,7 @@ class Random(seed: Long, _isFromSystem: Bool = false) {
     mean + deviation * (x * _llvm_sqrt(-2.0 * log(square) / square))
   }
 
+  // One element of a collection. Stops the program if there is none.
   fn pick[T](values: _Items[T]): T = {
     vl items = values._array
     if (items.size == 0) _stop("'pick' needs at least one element")

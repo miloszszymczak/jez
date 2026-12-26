@@ -1,5 +1,6 @@
-// The package 'postgres': connections to PostgreSQL from version 14 on. The
-// functions without code are in 'postgres.c'.
+// Connections to PostgreSQL from version 14 on, for the queries of 'jez.sql'.
+
+// The functions without code are in 'postgres.c'.
 //
 // Each connection has one 'Future' that reads. Whoever asks writes the query itself if
 // the system takes it at once, and leaves the rest to another 'Future' otherwise. So
@@ -14,6 +15,7 @@ import jez.time.*
 private vl _room64 = 65536
 private vl _mostPlans = 500
 
+// Connects to PostgreSQL.
 object Postgres {
   // The address is like 'postgres://user:password@host:5432/database'. '%40' stands for
   // a '@' in a password. Without '?sslmode=disable' the connection uses TLS, and the

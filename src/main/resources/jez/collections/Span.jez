@@ -2,7 +2,9 @@
 
 // Everything from 'start' on that comes before 'end'.
 record Span[T](start: T, end: T) extends _Sorted[T] {
+  // Whether there is nothing in it, because the end isn't behind the start.
   fn isEmpty: Bool = !_less(start, end)
+  // Whether this is in the span. The start is, and the end isn't.
   fn contains(x: T): Bool = !_less(x, start) && _less(x, end)
 
   // Whether something is in both. An empty span overlaps nothing.

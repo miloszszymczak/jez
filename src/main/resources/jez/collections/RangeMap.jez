@@ -2,6 +2,9 @@
 
 // A value for everything in a span. The tree has the end and the value of each
 // span under its start. The spans are never empty and don't overlap.
+
+// A value for everything in a span, such as a price for each time of the day. The spans never
+// overlap.
 record RangeMap[T, V](_tree: _Tree[T, (T, V)] = _emptyTree[T, (T, V)]()) extends _Collection[(Span[T], V)], _Sorted[T] {
   fn size: Int = _tree._size
   fn _expected: Int = size
@@ -15,11 +18,13 @@ record RangeMap[T, V](_tree: _Tree[T, (T, V)] = _emptyTree[T, (T, V)]()) extends
     (Span(start, end), value)
   }
 
+  // The value for something. Stops the program if it is in no span.
   fn [](x: T): V = get(x) match {
     case Some(value) => value
     case None        => _fail("there is no value for '$x'")
   }
 
+  // The value for something, or 'None' if it is in no span.
   fn get(x: T): V+ = _entryOrNone(_tree, _lastUpTo(_tree, x)) match {
     case Some((_, (end, value))) => if (_less(x, end)) Some(value) else None
     case None                    => None
@@ -31,25 +36,30 @@ record RangeMap[T, V](_tree: _Tree[T, (T, V)] = _emptyTree[T, (T, V)]()) extends
     case None                    => None
   }
 
+  // Whether there is a value for this.
   fn contains(x: T): Bool = spanAt(x).nonEmpty
 
-  // Where there are values.
+  // Everything for which there is a value.
   fn keys: RangeSet[T] = RangeSet.from(_fresh.map(_[0]))
+  // The values, in the order of their spans.
   fn values: Vector[V] = Vector(_entriesOf(_tree, 0, size, (_, rest) => rest[1]))
 
-  // The value replaces those that were in the span.
+  // The same with this value for everything in the span, instead of the values from before.
   fn updated(span: Span[T], value: V): RangeMap[T, V] = {
     vl tree = _ownedTree(_tree)
     RangeMap(_withValue(tree, span, value))
   }
 
+  // The same as 'updated' for a pair.
   fn append(pair: (Span[T], V)): RangeMap[T, V] = updated(pair[0], pair[1])
 
+  // The same without the values for what is in this span.
   fn removed(span: Span[T]): RangeMap[T, V] = {
     vl tree = _ownedTree(_tree)
     RangeMap(_withoutValues(tree, span))
   }
 
+  // The values of both. If both have one for something, that of the other one counts.
   fn +(other: _Items[(Span[T], V)]): RangeMap[T, V] = {
     mt tree = _ownedTree(_tree)
     for ((span, value) : other._array) tree = _withValue(tree, span, value)
@@ -66,6 +76,7 @@ record RangeMap[T, V](_tree: _Tree[T, (T, V)] = _emptyTree[T, (T, V)]()) extends
   fn _write(name: String): Unit = _writePairs(_fresh, name)
 
   object {
+    // Makes one from pairs. Later ones replace what earlier ones have set.
     fn from[T, V](pairs: _Items[(Span[T], V)]): RangeMap[T, V] = RangeMap[T, V]() + pairs
   }
 }

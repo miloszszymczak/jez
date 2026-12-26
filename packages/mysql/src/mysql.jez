@@ -1,4 +1,5 @@
-// The package 'mysql': connections to MySQL from version 8.0 on and to MariaDB from 10.5 on.
+// Connections to MySQL from version 8.0 on and to MariaDB from 10.5 on, for the queries of 'jez.sql'.
+
 // The functions without code are in 'mysql.c'.
 //
 // The protocol has one question and one answer at a time. So each query has a connection
@@ -12,6 +13,7 @@ import jez.time.*
 
 private vl _mostPlans = 200
 
+// Connects to MySQL and MariaDB.
 object Mysql {
   // The address is like 'mysql://user:password@host:3306/database'. '%40' stands for a
   // '@' in a password. Without '?sslmode=disable' the connection uses TLS, and the

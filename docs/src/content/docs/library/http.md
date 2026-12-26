@@ -643,3 +643,7 @@ An `HttpError` has a `message`, a `status`, and for a `Client` the `response` of
 | 0 | The connection has failed, or the address is wrong |
 
 If two servers in a row understand a request differently, someone can hide a second request in it. So everything that isn't clear is an error, even if other servers allow it: lines that end without CR LF, headers that go on in the next line, a space before the colon, two lengths, a length together with chunks, a missing or second `Host`, or a length after the body.
+
+## All functions
+
+The API has everything about [`jez.http`](/jez/api/jez.http/).

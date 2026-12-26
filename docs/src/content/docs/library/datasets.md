@@ -343,3 +343,7 @@ Dataset(1, 2, 3)
 ## Other methods
 
 `size`, `isEmpty`, `nonEmpty`, `head`, `headOption`, `take`, `foreach`, `toList`, `toVector`, `toArray` and `toSet` work as for other [collections](/jez/library/collections/). For the rest, use `toVector` first.
+
+## All functions
+
+The API has everything about [`Dataset`](/jez/api/jez/dataset/), [`ChunkedDataset`](/jez/api/jez/chunkeddataset/) and [`Window`](/jez/api/jez/window/).

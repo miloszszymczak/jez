@@ -89,6 +89,7 @@ jez add https://github.com/ann/money
 jez test
 jez run
 jez check --services          # show what `inject` creates
+jez doc                       # write pages about what others can use
 ```
 
 `jez help` lists all commands.
@@ -101,7 +102,7 @@ The folders [`editors/vscode`](editors/vscode) and [`editors/zed`](editors/zed) 
 
 ## Documentation
 
-The documentation is at https://jez-lang.github.io/jez/. The pages in `docs` describe the whole decided language and mark what doesn't run yet. [docs/README.md](docs/README.md) explains how to build the site and how its samples are tested.
+The documentation is at https://jez-lang.github.io/jez/. The pages in `docs` describe the whole decided language and mark what doesn't run yet. The [API](https://jez-lang.github.io/jez/api/jez/) has every type and function of the library, made from its source. [docs/README.md](docs/README.md) explains how to build the site and how its samples are tested.
 
 ## Speed
 

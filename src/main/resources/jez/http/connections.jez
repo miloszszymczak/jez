@@ -198,6 +198,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
     if (response.body.size > 0) writePart(response.body) else Ok(())
   }
 
+  // Sends a part of an answer that 'startParts' has started.
   fn writePart(bytes: Bytes): Result[Unit, HttpError] = {
     if (!_isInParts) _stop("'writePart' needs 'startParts' before it")
     // An empty chunk would be the end.
@@ -214,6 +215,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
     }
   }
 
+  // Ends an answer that 'startParts' has started.
   fn endParts(): Result[Unit, HttpError] = {
     if (!_isInParts) _stop("'endParts' needs 'startParts' before it")
     _isInParts = false
@@ -255,6 +257,7 @@ class HttpConnection(vl connection: Connection, vl limits: HttpLimits = HttpLimi
 
   // As a client
 
+  // Sends a request, as a client. 'readResponse' waits for the answer.
   fn send(request: Request): Result[Unit, HttpError] = {
     if (!_http_is_token(request.method)) _stop("'${request.method}' is not a method of HTTP")
     _method = request.method

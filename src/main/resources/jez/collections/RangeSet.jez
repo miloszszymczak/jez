@@ -3,6 +3,9 @@
 // Everything in some spans. The tree has the end of each span under its start.
 // The spans are never empty, and there is a gap between any two of them. So each
 // content has only one form.
+
+// Everything in some spans, such as the hours in which a shop is open. Spans that touch or overlap
+// become one.
 record RangeSet[T](_tree: _Tree[T, T] = _emptyTree[T, T]()) extends _Collection[Span[T]], _Sorted[T] {
   fn size: Int = _tree._size
   fn _expected: Int = size
@@ -16,6 +19,7 @@ record RangeSet[T](_tree: _Tree[T, T] = _emptyTree[T, T]()) extends _Collection[
     Span(start, end)
   }
 
+  // Whether this is in one of the spans.
   fn contains(x: T): Bool = spanAt(x).nonEmpty
 
   // The span that something is in.
@@ -33,21 +37,25 @@ record RangeSet[T](_tree: _Tree[T, T] = _emptyTree[T, T]()) extends _Collection[
     })
   }
 
+  // Whether something of a span is in this set.
   fn overlaps(span: Span[T]): Bool = {
     vl (first, end) = _entriesIn(_tree, span, end => end)
     first < end
   }
 
+  // The same with everything in this span too.
   fn append(span: Span[T]): RangeSet[T] = {
     vl tree = _ownedTree(_tree)
     RangeSet(_withSpan(tree, span))
   }
 
+  // The same without everything in this span.
   fn removed(span: Span[T]): RangeSet[T] = {
     vl tree = _ownedTree(_tree)
     RangeSet(_withoutPart(tree, span))
   }
 
+  // What is in at least one of the two.
   fn +(other: _Items[Span[T]]): RangeSet[T] = {
     mt tree = _ownedTree(_tree)
     for (span : other._array) tree = _withSpan(tree, span)
@@ -74,6 +82,7 @@ record RangeSet[T](_tree: _Tree[T, T] = _emptyTree[T, T]()) extends _Collection[
     RangeSet(tree)
   }
 
+  // Whether all of this set is in the other one.
   fn isSubsetOf(other: _Items[Span[T]]): Bool = {
     vl all = RangeSet[T]() + other
     forall(span => all.covers(span))
@@ -98,6 +107,7 @@ record RangeSet[T](_tree: _Tree[T, T] = _emptyTree[T, T]()) extends _Collection[
   }
 
   object {
+    // Makes one from spans, which can overlap.
     fn from[T](spans: _Items[Span[T]]): RangeSet[T] = RangeSet[T]() + spans
   }
 }

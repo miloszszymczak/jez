@@ -1,18 +1,21 @@
 // The package 'jez.io'. What is private here can't be used by programs. The
 // functions without code are in 'io.c'.
 
+// The file at a path. Each call opens it and closes it again, so nothing is lost if the program
+// stops, and each error belongs to its call.
 class File(vl path: String) {
   private mt isOpen = false
 
   // Each call opens the file and closes it again. So nothing is lost if the
   // program stops, and every error is reported by the call that it belongs to.
 
+  // The text in the file. It is an error if that isn't UTF-8.
   fn read(): Result[String, Error] = {
     vl problem = _file_read(path, true)
     if (problem.isEmpty) Ok(_file_text()) else Err(_FileError("can't read '$path': $problem"))
   }
 
-  // Accepts any file.
+  // The bytes of the file, whatever is in it.
   fn readBytes(): Result[Bytes, Error] = {
     vl problem = _file_read(path, false)
     if (problem.isEmpty) {
@@ -24,12 +27,14 @@ class File(vl path: String) {
     } else Err(_FileError("can't read '$path': $problem"))
   }
 
-  // The first call of these two replaces what is in the file, and later ones add to it.
+  // The first 'write' or 'writeBytes' replaces what is in the file, and later ones add to it.
   fn write(text: String): Result[Unit, Error] = _written(_file_write(path, text, isOpen))
+  // The same as 'write' for bytes.
   fn writeBytes(bytes: Bytes): Result[Unit, Error] = _written(_file_write_bytes(path, bytes._toArray, isOpen))
 
-  // These keep what is in the file, also what another program has written.
+  // Adds a text to what is in the file, also to what another program has written.
   fn append(text: String): Result[Unit, Error] = _written(_file_write(path, text, true))
+  // Adds bytes to what is in the file, also to what another program has written.
   fn appendBytes(bytes: Bytes): Result[Unit, Error] = _written(_file_write_bytes(path, bytes._toArray, true))
 
   fn _written(problem: String): Result[Unit, Error] =
@@ -38,6 +43,7 @@ class File(vl path: String) {
       Ok(())
     } else Err(_FileError("can't write '$path': $problem"))
 
+  // Makes the next 'write' replace what is in the file again.
   fn close(): Unit = isOpen = false
 }
 

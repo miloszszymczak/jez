@@ -1,7 +1,6 @@
 // A part of the package 'jez.collections'.
 
-// A sorted map with strings as keys, which finds them by how they start. All keys
-// with the same start are next to each other.
+// A sorted map with texts as keys, which finds them by how they start.
 record PrefixMap[V](_map: SortedMap[String, V] = SortedMap(_emptyTree[String, V]())) extends _Collection[(String, V)], _Sorted[String] {
   fn size: Int = _map.size
   fn _expected: Int = size
@@ -9,14 +8,20 @@ record PrefixMap[V](_map: SortedMap[String, V] = SortedMap(_emptyTree[String, V]
   fn _fresh: Array[(String, V)] = _map._fresh
   fn _write(name: String): Unit = _map._write(name)
 
+  // The value of a key. Stops the program if there is none.
   fn [](key: String): V = _map._tree._find(key) match {
     case Some(value) => value
     case None        => _fail("there is no key '$key'")
   }
+  // The value of a key, or 'None' if there is none.
   fn get(key: String): V+ = _map.get(key)
+  // Whether there is a value for this key.
   fn contains(key: String): Bool = _map.contains(key)
+  // All keys, in their order.
   fn keys: SortedSet[String] = _map.keys
+  // The values, in the order of their keys.
   fn values: Vector[V] = _map.values
+  // The same pairs as a 'SortedMap'.
   fn toSortedMap: SortedMap[String, V] = _map
   fn headOption: (String, V)+ = _map.headOption
   fn last: (String, V) = if (isEmpty) _fail("'last' needs at least one element") else _map._tree._entry(size - 1)
@@ -42,11 +47,10 @@ record PrefixMap[V](_map: SortedMap[String, V] = SortedMap(_emptyTree[String, V]
   }
 
   // The entry with the longest key that the text starts with.
-  //
-  // Such a key comes before the text or is the text. So does the last key up to
-  // the text, which is behind it and so starts with it too. If that one isn't the
-  // answer, only what it has in common with the text can still start with a key.
   fn longestPrefixOf(text: String): (String, V)+ = {
+    // Such a key comes before the text or is the text. So does the last key up to
+    // the text, which is behind it and so starts with it too. If that one isn't the
+    // answer, only what it has in common with the text can still start with a key.
     vl tree = _map._tree
     mt rest = text
     mt result: (String, V)+ = None
@@ -63,9 +67,13 @@ record PrefixMap[V](_map: SortedMap[String, V] = SortedMap(_emptyTree[String, V]
     result
   }
 
+  // The same with this value for the key, instead of the one from before.
   fn updated(key: String, value: V): PrefixMap[V] = PrefixMap(_map.updated(key, value))
+  // The same as 'updated' for a pair.
   fn append(pair: (String, V)): PrefixMap[V] = PrefixMap(_map.append(pair))
+  // The same without this key.
   fn removed(key: String): PrefixMap[V] = PrefixMap(_map.removed(key))
+  // The pairs of both. If both have a key, the value of the other one counts.
   fn +(other: _Items[(String, V)]): PrefixMap[V] = PrefixMap(_map + other._array)
 
   fn filter(f: ((String, V)) => Bool): PrefixMap[V] = PrefixMap(_map.filter(f))
@@ -75,6 +83,7 @@ record PrefixMap[V](_map: SortedMap[String, V] = SortedMap(_emptyTree[String, V]
   }
 
   object {
+    // Makes one from pairs. The last pair with a key counts.
     fn from[V](pairs: _Items[(String, V)]): PrefixMap[V] = PrefixMap(_sortedMapOf(pairs._array))
   }
 }

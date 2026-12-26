@@ -25,7 +25,7 @@ record _Parts(
   most: Long  // -1 without a limit
 )
 
-// Rows that a database can find. Nothing happens before a method such as 'all' runs it.
+// Rows that a database can find. Nothing happens before one of these methods runs the query.
 trait _Runnable[T] {
   fn _query: Query[T]
 
@@ -33,6 +33,7 @@ trait _Runnable[T] {
   fn sql: Sql = _written(_query._driver, _plain)
   fn _plain: Sql = _selected(_query._parts, _namesIn(_sqlFields[T]()), -1L)
 
+  // All rows.
   fn all(): Result[Vector[T], SqlError] = _rowsOf[T](_query._driver._query(sql, _sqlFields[T](), 0)?)
 
   // The first row, or 'None' if there is none.
@@ -48,6 +49,8 @@ trait _Runnable[T] {
     _onlyRow(_rowsOf[T](_query._driver._query(text, _sqlFields[T](), 2)?)?)
   }
 
+  // The rows as they arrive, for results that are too large to have in memory at once. 'rows' is
+  // how many it asks for each time.
   fn stream(rows: Int = 1000): Stream[T] = {
     vl driver = _query._driver
     vl text = sql
@@ -63,12 +66,15 @@ trait _Runnable[T] {
     _onlyRow(_rowsOf[Long](_query._driver._query(_written(_query._driver, text), _sqlFields[Long](), 2)?)?)
   }
 
+  // Whether there is at least one row.
   fn exists(): Result[Bool, SqlError] = {
     vl text = Sql.raw("select exists(") + _selected(_query._parts, _namesIn(_sqlFields[T]()), 1L) + Sql.raw(")")
     _onlyRow(_rowsOf[Bool](_query._driver._query(_written(_query._driver, text), _sqlFields[Bool](), 2)?)?)
   }
 }
 
+// Rows that a database can find, by conditions, an order and so on. Nothing happens before a method
+// such as 'all' runs it.
 class Query[T](vl _driver: _Driver, vl _parts: _Parts) extends _Runnable[T] {
   fn _query: Query[T] = this
 }
@@ -84,6 +90,7 @@ class Table[T](vl _rows: Query[T]) extends _Runnable[T] {
   }
 }
 
+// The rows of a 'Query' by their keys, which 'groupBy' gives. 'agg' makes one row of each group.
 class QueryGroups[K, T](vl _rows: Query[T], vl _keys: Array[Sql])
 
 // The table of 'T', for rows of other types that lack some of its columns.

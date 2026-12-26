@@ -4,51 +4,80 @@
 
 // Roots, powers and logarithms
 
+// The number whose third power is 'x'.
 fn cbrt[T: _Decimal](x: T): T = _answer("cbrt", x, _exact_cbrt(x))
+// 'x' to the power of 'exponent'.
 fn pow[T: _Decimal](x: T, exponent: T): T = _answers("pow", x, exponent, _exact_pow(x, exponent))
 // The longest side of a triangle with a right angle.
 fn hypot[T: _Decimal](a: T, b: T): T = _answers("hypot", a, b, _exact_hypot(a, b))
+// 'e' to the power of 'x'.
 fn exp[T: _Decimal](x: T): T = _answer("exp", x, _exact_exp(x))
+// 2 to the power of 'x'.
 fn exp2[T: _Decimal](x: T): T = _answer("exp2", x, _exact_exp2(x))
+// 10 to the power of 'x'.
 fn exp10[T: _Decimal](x: T): T = _answer("exp10", x, _exact_exp10(x))
-// 'exp(x) - 1' and 'log(1 + x)', which are also precise for an 'x' close to 0.
+// 'exp(x) - 1', which is also precise for an 'x' close to 0.
 fn expm1[T: _Decimal](x: T): T = _answer("expm1", x, _exact_expm1(x))
+// 'log(1 + x)', which is also precise for an 'x' close to 0.
 fn log1p[T: _Decimal](x: T): T = _answer("log1p", x, _exact_log1p(x))
+// The natural logarithm, to the base 'e'.
 fn log[T: _Decimal](x: T): T = _answer("log", x, _exact_log(x))
+// The logarithm to the base 2.
 fn log2[T: _Decimal](x: T): T = _answer("log2", x, _exact_log2(x))
+// The logarithm to the base 10.
 fn log10[T: _Decimal](x: T): T = _answer("log10", x, _exact_log10(x))
 
 // Angles, in radians
 
+// The sine of an angle in radians.
 fn sin[T: _Decimal](x: T): T = _answer("sin", x, _exact_sin(x))
+// The cosine of an angle in radians.
 fn cos[T: _Decimal](x: T): T = _answer("cos", x, _exact_cos(x))
+// The tangent of an angle in radians.
 fn tan[T: _Decimal](x: T): T = _answer("tan", x, _exact_tan(x))
+// The angle from -pi/2 to pi/2 with this sine.
 fn asin[T: _Decimal](x: T): T = _answer("asin", x, _exact_asin(x))
+// The angle from 0 to pi with this cosine.
 fn acos[T: _Decimal](x: T): T = _answer("acos", x, _exact_acos(x))
+// The angle from -pi/2 to pi/2 with this tangent.
 fn atan[T: _Decimal](x: T): T = _answer("atan", x, _exact_atan(x))
 // The angle of the point (x, y), from -pi to pi.
 fn atan2[T: _Decimal](y: T, x: T): T = _answers("atan2", y, x, _exact_atan2(y, x))
 
 // Angles in half turns: 'sinpi(x)' is 'sin(pi * x)' without the error in 'pi'.
 
+// The sine of an angle in half turns: 'sin(pi * x)' without the error in 'pi'.
 fn sinpi[T: _Decimal](x: T): T = _answer("sinpi", x, _exact_sinpi(x))
+// The cosine of an angle in half turns: 'cos(pi * x)' without the error in 'pi'.
 fn cospi[T: _Decimal](x: T): T = _answer("cospi", x, _exact_cospi(x))
+// The tangent of an angle in half turns: 'tan(pi * x)' without the error in 'pi'.
 fn tanpi[T: _Decimal](x: T): T = _answer("tanpi", x, _exact_tanpi(x))
 
 // Hyperbolic functions
 
+// The hyperbolic sine.
 fn sinh[T: _Decimal](x: T): T = _answer("sinh", x, _exact_sinh(x))
+// The hyperbolic cosine.
 fn cosh[T: _Decimal](x: T): T = _answer("cosh", x, _exact_cosh(x))
+// The hyperbolic tangent, from -1 to 1.
 fn tanh[T: _Decimal](x: T): T = _answer("tanh", x, _exact_tanh(x))
+// The number with this hyperbolic sine.
 fn asinh[T: _Decimal](x: T): T = _answer("asinh", x, _exact_asinh(x))
+// The number from 0 on with this hyperbolic cosine. 'x' has to be at least 1.
 fn acosh[T: _Decimal](x: T): T = _answer("acosh", x, _exact_acosh(x))
+// The number with this hyperbolic tangent.
 fn atanh[T: _Decimal](x: T): T = _answer("atanh", x, _exact_atanh(x))
 
 // Statistics
 
+// The error function: the chance that a normally distributed number with the deviation 'sqrt(0.5)'
+// is closer to its mean than 'x'.
 fn erf[T: _Decimal](x: T): T = _answer("erf", x, _exact_erf(x))
+// '1 - erf(x)', which is also precise if that is close to 0.
 fn erfc[T: _Decimal](x: T): T = _answer("erfc", x, _exact_erfc(x))
+// The gamma function, which is '(x - 1)!' for whole numbers.
 fn gamma[T: _Decimal](x: T): T = _answer("gamma", x, _exact_tgamma(x))
+// The natural logarithm of the size of 'gamma(x)', which doesn't get too big so soon.
 fn logGamma[T: _Decimal](x: T): T = _answer("logGamma", x, _exact_lgamma(x))
 
 private fn _exact_cbrt[T](x: T): T = _native("local", "ends")

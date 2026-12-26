@@ -8,18 +8,29 @@ record BiMap[K, V](_forward: _Table[K, V] = _newTable[K, V](0), _backward: _Tabl
   fn _fresh: Array[(K, V)] = Array.tabulate(size) { i => (_get(_forward._keys, i), _get(_forward._values, i)) }
   fn _hash: Int = _hashOf(_forward)
   fn _write(name: String): Unit = _writeEntries(_forward, name)
+  // Whether both have the same pairs.
   fn ==(other: BiMap[K, V]): Bool = _sameTables(_forward, other._forward)
 
+  // The value of a key. Stops the program if there is none.
   fn [](key: K): V = _valueOf(_forward, key)
+  // The value of a key, or 'None' if there is none.
   fn get(key: K): V+ = _valueIn(_forward, key)
+  // The key that a value belongs to, or 'None' if there is none.
   fn keyOf(value: V): K+ = _valueIn(_backward, value)
+  // Whether there is a value for this key.
   fn contains(key: K): Bool = _forward._find(key) >= 0
+  // Whether this value belongs to a key.
   fn containsValue(value: V): Bool = _backward._find(value) >= 0
+  // The same pairs with the values as keys. This takes no time.
   fn inverse: BiMap[V, K] = BiMap(_backward, _forward)
+  // All keys.
   fn keys: Set[K] = _keySet(_forward)
+  // All values.
   fn values: Set[V] = _keySet(_backward)
+  // The same pairs as a 'Map'.
   fn toMap: Map[K, V] = Map(_forward)
 
+  // The same with this value for the key. The pairs that had this key or this value are gone.
   fn updated(key: K, value: V): BiMap[K, V] = {
     if (_biMapNeedsUpdate(_backward, key, value)) {
       // Both are read first. Otherwise, this version would still hold one of them
@@ -34,6 +45,7 @@ record BiMap[K, V](_forward: _Table[K, V] = _newTable[K, V](0), _backward: _Tabl
     else this
   }
 
+  // The same without this key and its value.
   fn removed(key: K): BiMap[K, V] = {
     vl index = _forward._find(key)
     if (index < 0) this
@@ -56,6 +68,7 @@ record BiMap[K, V](_forward: _Table[K, V] = _newTable[K, V](0), _backward: _Tabl
   }
 
   object {
+    // Makes one from pairs. Later ones replace those with the same key or the same value.
     fn from[K, V](pairs: _Items[(K, V)]): BiMap[K, V] = {
       vl forward = _newTable[K, V](0)
       vl backward = _newTable[V, K](0)

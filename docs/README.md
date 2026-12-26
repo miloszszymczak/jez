@@ -3,6 +3,7 @@
 A [Starlight](https://starlight.astro.build/) site. The pages are the Markdown files in `src/content/docs`, and `astro.config.mjs` holds the menu. You need Node.js 22.23.4 or newer.
 
 ```
+sbt "Test/runMain jez.ApiSite"   # in the folder above: writes the pages of the API
 npm ci
 npm run dev     # shows the site while you edit it
 npm run build   # writes it to `dist` and checks the links between pages
@@ -11,6 +12,12 @@ npm run build   # writes it to `dist` and checks the links between pages
 Links between pages start with `/jez/`, as in `/jez/language/basics/`, because GitHub Pages serves the site from there. Every change to `main` that passes the tests is published at https://jez-lang.github.io/jez/.
 
 `../editors/vscode/syntaxes/jez.tmLanguage.json` is the grammar that colors jez code. The extension for VS Code uses it too.
+
+## The API
+
+The pages in `src/content/docs/api` are made from the comments in the library and in `packages`, and aren't in Git. A comment belongs to the declaration directly below it. If a blank line follows, it is a note for those who change the code, and doesn't get to the pages.
+
+`api/compiler.jez` has what the compiler makes itself, such as `print` and the steps of a `Dataset`, and the text at the top of each package. `sbt "testOnly jez.ApiSuite"` checks that everything public has a comment.
 
 ## Code samples
 

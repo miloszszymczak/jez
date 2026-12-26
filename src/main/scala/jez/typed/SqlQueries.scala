@@ -5,7 +5,7 @@ import jez.syntax.Span
 
 private object SqlQueries:
 
-  private val operations = Set("where", "filter", "map", "orderBy", "groupBy", "agg", "join", "leftJoin", "take", "drop", "distinct")
+  val operations: Set[String] = Set("where", "filter", "map", "orderBy", "groupBy", "agg", "join", "leftJoin", "take", "drop", "distinct")
   val aggregates: Set[String] = Set("count", "sum", "min", "max", "avg", "countDistinct")
 
   private def isOwn(definition: DataType, name: String) = definition.isLibrary && definition.name == name && definition.origin == SqlCode.path.mkString(".")

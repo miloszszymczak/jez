@@ -9,15 +9,21 @@ import jez.time.*
 class Server(vl port: Int = 8080, vl host: String = "127.0.0.1", vl limits: HttpLimits = HttpLimits(), vl connections: Int = 10000, vl certificate: Certificate+ = None) {
   vl _state = Shared._create(_ServerState(certificate))
 
-  // The functions can have other parameters and results too, for which the compiler makes the code.
-  // In a path, '{id}' stands for any one part, and '{rest*}' at the end for all parts that are left.
+  // Answers GET requests for a path. In it, '{id}' stands for any one part, and '{rest*}' at the
+  // end for all parts that are left. The function can also take these parts, the query, the headers
+  // and the body as parameters, and give back any value with a form in JSON.
   fn get(path: String, answer: Request => Response): Unit = route("GET", path, answer)
+  // The same as 'get' for POST requests.
   fn post(path: String, answer: Request => Response): Unit = route("POST", path, answer)
+  // The same as 'get' for PUT requests.
   fn put(path: String, answer: Request => Response): Unit = route("PUT", path, answer)
+  // The same as 'get' for PATCH requests.
   fn patch(path: String, answer: Request => Response): Unit = route("PATCH", path, answer)
+  // The same as 'get' for DELETE requests.
   fn delete(path: String, answer: Request => Response): Unit = route("DELETE", path, answer)
 
-  // The order of routes doesn't matter. A written part goes before '{id}', and that before '{rest*}'.
+  // The same as 'get' for any method. The order of routes doesn't matter. A written part goes
+  // before '{id}', and that before '{rest*}'.
   fn route(method: String, path: String, answer: Request => Response): Unit = _include(_Route(method, path, _partsOf(path), answer))
 
   fn _include(added: _Route): Unit = {

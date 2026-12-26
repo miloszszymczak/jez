@@ -3,6 +3,9 @@
 // A priority queue whose elements have keys. The heap holds the positions of the
 // entries in the table, and '_places' holds the place of each entry in the heap.
 // So moving something in the heap doesn't look up its key.
+
+// A priority queue whose elements have keys, so that the priority of a key can change. The lowest
+// one comes first, or the highest one with 'reverse = true'.
 class MtKeyedQueue[K, P](reverse: Bool = false) extends _Collection[(K, P)], _Keyed[K], _Sorted[P], _Changeable, _Unordered {
   private vl _table = _newTable[K, P](0)
   private mt _heap = _room[Int](0)
@@ -17,10 +20,14 @@ class MtKeyedQueue[K, P](reverse: Bool = false) extends _Collection[(K, P)], _Ke
   fn ==(other: MtKeyedQueue[K, P]): Bool = _table == other._table
   fn _hash: Int = _hash(_table)
 
+  // The priority of a key. Stops the program if it isn't there.
   fn [](key: K): P = _valueOf(_table, key)
+  // The priority of a key, or 'None' if it isn't there.
   fn get(key: K): P+ = _valueIn(_table, key)
+  // Whether this key is in the queue.
   fn contains(key: K): Bool = _table._find(key) >= 0
 
+  // Puts in a key with its priority, or changes that of a key that is there.
   fn []=(key: K, priority: P): Unit = {
     vl index = _table._find(key)
     if (index < 0) {
@@ -41,9 +48,15 @@ class MtKeyedQueue[K, P](reverse: Bool = false) extends _Collection[(K, P)], _Ke
     (_get(_table._keys, index), _get(_table._values, index))
   }
 
+  // The key that comes next with its priority, which stays in the queue. Stops the program if there
+  // is none.
   fn head: (K, P) = if (isEmpty) _fail("'head' needs at least one element") else _next
+  // The key that comes next with its priority, which stays in the queue, or 'None' if there is
+  // none.
   fn headOption: (K, P)+ = if (isEmpty) None else Some(_next)
+  // Takes out the key that comes next. Stops the program if there is none.
   fn removeHead(): (K, P) = if (isEmpty) _fail("'removeHead' needs at least one element") else _takeNext()
+  // Takes out the key that comes next, or gives 'None' if there is none.
   fn removeHeadOption(): (K, P)+ = if (isEmpty) None else Some(_takeNext())
 
   private fn _takeNext(): (K, P) = {
@@ -53,6 +66,7 @@ class MtKeyedQueue[K, P](reverse: Bool = false) extends _Collection[(K, P)], _Ke
     pair
   }
 
+  // Takes out a key, if it is there.
   fn remove(key: K): Unit = {
     vl index = _table._find(key)
     if (index >= 0) _removeEntry(key, index)
@@ -128,6 +142,7 @@ class MtKeyedQueue[K, P](reverse: Bool = false) extends _Collection[(K, P)], _Ke
     _set(places, entry, place)
   }
 
+  // Takes out all keys.
   fn clear(): Unit = {
     _empty(_table)
     _heap = _room[Int](0)

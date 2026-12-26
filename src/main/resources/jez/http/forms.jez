@@ -37,6 +37,7 @@ fn _cookieText(cookie: Cookie): String = {
 
 // A field of a form, or a file in it. 'fileName' is what the client says, so it can be anything.
 record FormPart(name: String, body: Bytes, fileName: String+ = None, kind: String = "text/plain") {
+  // The value as a text, or an error if it isn't UTF-8.
   fn text: Result[String, Error] = body.toText
 }
 

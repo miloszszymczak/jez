@@ -83,7 +83,7 @@ git tag v1.2.0
 git push --tags
 ```
 
-It needs no `main`. To give it a short name, add a file to the [index](https://github.com/jez-lang/index), for example `packages/money.conf`:
+It needs no `main`. [`jez doc`](/jez/start/projects/#pages-about-the-code) writes pages for those who use it. To give it a short name, add a file to the [index](https://github.com/jez-lang/index), for example `packages/money.conf`:
 
 ```hocon
 git = "https://github.com/ann/money"

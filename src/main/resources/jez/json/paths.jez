@@ -12,6 +12,7 @@ enum _Step {
   case Part(choose: Vector[Int] => Vector[Int])
 }
 
+// A place in a 'Json', or several, such as '_.user.tags[0]' or '_.orders.each.price'.
 record JsonPath(_steps: Array[_Step]) {
   fn _shown: String = _textOf(_steps, _steps.size)
 }
@@ -99,7 +100,9 @@ fn _reached(root: Json, found: Json, path: () => JsonPath): Json = found match {
 
 // The several places that 'each', 'where' and a slice stand for.
 record JsonPlaces(_root: Json, _path: JsonPath) {
+  // All elements of the lists there, or all values of the objects.
   fn each: JsonPlaces = _continued(this, JsonPath(_only(_Step.Each)))
+  // Those of 'each' for which 'test' is true.
   fn where[T: _Readable](test: T => Bool): JsonPlaces = _continued(this, JsonPath(_only(_stepWhere[T](test))))
 
   // The values that are there.

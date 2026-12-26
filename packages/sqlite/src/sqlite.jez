@@ -1,5 +1,6 @@
-// The package 'sqlite': databases in a file or in memory. The functions without code are
-// in 'sqlite.c', and SQLite itself is in the folder 'sqlite'.
+// Databases of SQLite in a file or in memory, for the queries of 'jez.sql'.
+
+// The functions without code are in 'sqlite.c', and SQLite itself is in the folder 'sqlite'.
 //
 // One connection writes, and up to 'connections' others read at the same time. Whoever
 // wants to write waits for a turn here, because SQLite itself would only say that the
@@ -8,6 +9,7 @@
 import jez.sql.*
 import jez.time.*
 
+// Opens databases in files.
 object Sqlite {
   // Opens the database in a file, which is created if it isn't there. ':memory:' is one
   // that only this program sees, until nothing refers to it any more. The path can start with

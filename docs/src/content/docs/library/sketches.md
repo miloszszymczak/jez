@@ -115,3 +115,7 @@ fn main(): Unit = {
 ```text title="Output"
 Dataset((home, 2, 20.0, Vector((1, 1))), (shop, 1, 90.0, Vector((1, 1))))
 ```
+
+## All functions
+
+The API has everything about [`jez.sketches`](/jez/api/jez.sketches/).

@@ -33,6 +33,7 @@ They work in the folder of the project and in all folders inside it.
 | `jez sql check`, `jez sql migrate` | Compare the queries of the project with its [database](/jez/library/sql/#checking-queries), and bring that up to date |
 | `jez test` | Runs the [tests](/jez/start/tests/) |
 | `jez format` | Writes all files in [one style](/jez/start/editors/#formatting) |
+| `jez doc` | Writes [pages about what others can use](#pages-about-the-code) to `build/doc`, or to another folder with `jez doc pages` |
 
 `jez run` and `jez build` take `--release` too, and `jez build --report` says [why a loop is slow](/jez/start/first-program/#why-is-this-loop-slow). `jez run src/tools/clean.jez` runs another program of the project.
 
@@ -42,6 +43,21 @@ They work in the folder of the project and in all folders inside it.
 - **`jez check file.jez`** looks at the program that starts in this file, and at what that uses.
 - **`jez sql check`** compares the queries with the database.
 - None of them runs the program. `jez test` does that with the tests.
+
+### Pages about the code
+
+`jez doc` writes a page in Markdown for each package of the project, and one for each type with methods. They have everything that isn't private, with links between the types. The [API of the library](/jez/api/jez/) is made the same way.
+
+The comment right above a declaration is its description, and can use Markdown. A name in single quotes becomes code:
+
+```jez
+// What a customer pays for 'count' of these.
+fn total(price: Decimal, count: Int): Decimal = price * count.toDecimal
+```
+
+- A comment followed by an empty line is a note for those who read the code, and isn't on the page. Only at the start of a file, it describes the package.
+- A method without a comment has the one from its trait.
+- For the case of an enum, the comment can also stand behind it.
 
 ## `project.jp`
 

@@ -400,3 +400,7 @@ postgres://user:password@host:5432/database?sslmode=require&application_name=sho
 - `timeout` is for each query, 30 seconds unless you say otherwise. `db.within(5.minutes)` is the same database with another limit.
 - The server is told to stop a query that took too long, or whose `Future` was cancelled.
 - If a connection breaks, the queries on it end with `SqlProblem.Connection`, and the next one opens another. jez doesn't send a query again by itself, because the first one could have worked. That also holds for `SqlProblem.TimedOut`.
+
+## All functions
+
+The API has everything about [`jez.sql`](/jez/api/jez.sql/) and [`postgres`](/jez/api/postgres/).

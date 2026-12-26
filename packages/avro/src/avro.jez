@@ -1,4 +1,6 @@
-// The package 'avro'. The code in C turns Avro into JSON and back, by the schema that the compiler makes for a type
+// Reads and writes Apache Avro, with schemas that come from the types of a program.
+
+// The code in C turns Avro into JSON and back, by the schema that the compiler makes for a type
 // or that a program gives. The code of 'jez.json' does the rest.
 
 import jez.json.{
@@ -6,8 +8,11 @@ import jez.json.{
   _json_size, _json_start_special, _readAll
 }
 
-// What the type parameters below require. The compiler checks it by looking at the type.
+// A type parameter that stands for a type that can be written. The compiler makes the code for
+// records, enums, collections and basic types.
 trait _AvroWritten
+// A type parameter that stands for a type that can be read. The compiler makes the code for
+// records, enums, collections and basic types.
 trait _AvroReadable
 
 // How a file is compressed. Files with 'zstandard' can also be read.
@@ -23,12 +28,15 @@ enum AvroCodec {
   }
 }
 
+// A schema of Avro.
 record AvroSchema(_text: String) {
+  // The schema as a text.
   fn toString: String = _text
   fn _write(name: String): Unit = printch(_text)
 
-  // The form in which equal schemas are the same text, and a number for it.
+  // The form in which equal schemas are the same text.
   fn canonical: String = _avro_canonical(_text)
+  // A number that is the same for equal schemas.
   fn fingerprint: Long = _avro_fingerprint(canonical)
 
   // Whether everything that was written with another schema can be read with this one.
@@ -38,6 +46,7 @@ record AvroSchema(_text: String) {
   }
 
   object {
+    // Reads a schema from a text.
     fn parse(text: String): Result[AvroSchema, JsonError] = {
       vl problem = _avro_check(text)
       if (problem.isEmpty) Ok(AvroSchema(text)) else Err(_avroError(problem))
@@ -45,7 +54,9 @@ record AvroSchema(_text: String) {
   }
 }
 
+// Reads Avro, and gives the schemas for types.
 object Avro {
+  // The schema that the compiler makes for a type.
   fn schemaOf[T: _AvroWritten]: AvroSchema = AvroSchema(_schemaAvro[T]())
 
   // The schema in a file.
@@ -91,9 +102,10 @@ object Avro {
   // The fingerprint of the schema that a message was written with.
   fn messageFingerprint(bytes: Bytes): Long+ = _writerOf(bytes)
 
-  // The same with a 'Json', for programs that only know the schema when they run.
+  // The value in some bytes, by a schema that is only known while the program runs.
   fn toJson(bytes: Bytes, schema: AvroSchema): Result[Json, JsonError] = _decoded(bytes, 0, schema._text, "").flatMap(text => _readMade[Json](text))
 
+  // The bytes of a value by a schema that is only known while the program runs.
   fn fromJson(value: Json, schema: AvroSchema): Result[Bytes, JsonError] = {
     _json_start_special()
     _writeJson[Json](value, true)

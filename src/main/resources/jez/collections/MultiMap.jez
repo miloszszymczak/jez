@@ -14,19 +14,26 @@ record MultiMap[K, V](_table: _Table[K, Vector[V]] = _newTable[K, Vector[V]](0),
   }
   fn _hash: Int = _hashOf(_table)
   fn _write(name: String): Unit = _writeEntries(_table, name)
+  // Whether both have the same values for the same keys.
   fn ==(other: MultiMap[K, V]): Bool = _size == other._size && _sameTables(_table, other._table)
 
+  // The values of a key, which are none if it isn't there.
   fn [](key: K): Vector[V] = {
     vl index = _table._find(key)
     if (index < 0) Vector[V]() else _get(_table._values, index)
   }
 
+  // Whether there are values for this key.
   fn contains(key: K): Bool = _table._find(key) >= 0
+  // All keys.
   fn keys: Set[K] = _keySet(_table)
+  // The values of each key, as a 'Map'.
   fn toMap: Map[K, Vector[V]] = Map(_table)
 
   // Here and below, the size is read first. A later use would keep this version,
   // so that the table would have to be copied.
+
+  // The same with one more value for this key.
   fn add(key: K, value: V): MultiMap[K, V] = {
     vl size = _size + 1
     vl table = _ownedTable(_table)
@@ -34,7 +41,7 @@ record MultiMap[K, V](_table: _Table[K, Vector[V]] = _newTable[K, Vector[V]](0),
     MultiMap(table, size)
   }
 
-  // All values of a key.
+  // The same without this key and all of its values.
   fn removed(key: K): MultiMap[K, V] = {
     vl size = _size - this[key].size
     vl table = _ownedTable(_table)
@@ -42,7 +49,7 @@ record MultiMap[K, V](_table: _Table[K, Vector[V]] = _newTable[K, Vector[V]](0),
     MultiMap(table, size)
   }
 
-  // Only the first one of several equal pairs.
+  // The same without this value of the key. If it is there several times, only the first one goes.
   fn removedPair(key: K, value: V): MultiMap[K, V] = {
     vl index = _table._find(key)
     vl position = if (index < 0) -1 else _get(_table._values, index)._positionOf(value)
@@ -55,6 +62,7 @@ record MultiMap[K, V](_table: _Table[K, Vector[V]] = _newTable[K, Vector[V]](0),
     }
   }
 
+  // The pairs of both. Values that the other one has for a key come behind those from here.
   fn +(other: _Items[(K, V)]): MultiMap[K, V] = {
     vl size = _size + other._array.size
     vl table = _ownedTable(_table)
@@ -70,6 +78,7 @@ record MultiMap[K, V](_table: _Table[K, Vector[V]] = _newTable[K, Vector[V]](0),
   }
 
   object {
+    // Makes one from pairs.
     fn from[K, V](pairs: _Items[(K, V)]): MultiMap[K, V] = {
       vl table = _newTable[K, Vector[V]](0)
       for ((key, value) : pairs._array) _addToGroup(table, key, value)

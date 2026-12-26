@@ -218,6 +218,14 @@ object Library:
   /** The packages with the texts of their files. */
   private[jez] def packageTexts: Map[List[String], List[String]] = packageFiles.view.mapValues(_.map(textOf)).toMap
 
+  /** Whether programs can't use a method that a type of the library gets from its traits. */
+  private[jez] def lacks(tpe: String, isUnordered: Boolean, method: String): Boolean =
+    tpe == DataType.Dataset.name && !Datasets.visible(method) || isUnordered && Bodies.needsPositions(method)
+
+  /** All files of the library with their packages, names and texts. */
+  private[jez] def packageFilesWithTexts: List[(List[String], String, String)] =
+    ((Nil, "library.jez") :: packageFiles.toList.flatMap((path, files) => files.map(path -> _))).map((path, file) => (path, file, textOf(file)))
+
   private def textOf(file: String): String = String(Using.resource(getClass.getResourceAsStream(s"/jez/$file"))(_.readAllBytes()), UTF_8)
 
   lazy val standard: Library = synchronized(Library(Typer.library(List(parse("library.jez", textOf("library.jez"), Nil)), Nil, fail).head))

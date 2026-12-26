@@ -277,3 +277,7 @@ fn main(): Unit = {
 ```
 
 The other fields are `shortMonths`, `weekdays`, `shortWeekdays` and `halves`.
+
+## All functions
+
+The API has everything about [`jez.time`](/jez/api/jez.time/).

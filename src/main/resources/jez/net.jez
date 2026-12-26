@@ -3,12 +3,15 @@
 
 import jez.time.*
 
+// The kinds of errors, for programs that treat them differently.
 enum NetProblem {
   case UnknownHost, Refused, TimedOut, Closed, InUse, Untrusted, Other
 }
 
+// What went wrong with a connection.
 record NetError(problem: NetProblem, message: String) extends Error
 
+// A computer and a port on it.
 record Address(host: String, port: Int) {
   // With brackets around the colons of version 6, as in a URL.
   fn _write(name: String): Unit = printch(if (host.contains(":")) "[$host]:$port" else "$host:$port")
@@ -58,6 +61,7 @@ class Connection(vl _socket: _Socket, vl timeout: Duration) {
 
   // Waits until the system has taken all of it. The time starts again whenever a part has gone out.
   fn write(text: String): Result[Unit, NetError] = _written(_net_text_size(text), from => _net_write_text(_socket._id, text, from))
+  // The same as 'write' for bytes.
   fn writeBytes(bytes: Bytes): Result[Unit, NetError] = {
     vl array = bytes._toArray
     _written(array.size, from => _net_write(_socket._id, array, from))
@@ -139,10 +143,13 @@ class Connection(vl _socket: _Socket, vl timeout: Duration) {
   // The same connection with another time limit.
   fn within(limit: Duration): Connection = Connection(_socket, limit)
 
+  // The address on this side.
   fn local: Address = _socket._address(true)
+  // The address of the other side.
   fn remote: Address = _socket._address(false)
 
   object {
+    // Connects to a port of another computer. 'timeout' is also for each later call.
     fn open(host: String, port: Int, timeout: Duration = 30.seconds): Result[Connection, NetError] = {
       _checkPort(port, 1)
       vl watch = Stopwatch()
@@ -197,7 +204,8 @@ class Connection(vl _socket: _Socket, vl timeout: Duration) {
 
 // Takes connections from other programs. 'timeout' is for each of them.
 class Listener(vl _socket: _Socket, vl timeout: Duration) {
-  // Waits for the next one, for as long as it takes. An error means that the listener is closed.
+  // Waits for the next connection, for as long as it takes. An error means that the listener is
+  // closed.
   fn accept(): Result[Connection, NetError] = {
     mt id = -1L
     mt problem: NetError+ = None
@@ -232,12 +240,14 @@ class Listener(vl _socket: _Socket, vl timeout: Duration) {
     }
   }
 
+  // Takes no more connections, and ends 'accept' and 'serve'.
   fn close(): Unit = _socket._close()
+  // The address at which others can connect, with the port that the system has chosen.
   fn address: Address = _socket._address(true)
 
   object {
-    // Only programs on this computer can connect, unless 'host' says something else, such as "0.0.0.0" for all.
-    // The system chooses a free port for 0.
+    // Waits for others at a port, or at any free one for 0. Only programs on this computer can
+    // connect, unless 'host' says something else, such as '"0.0.0.0"' for all.
     fn open(port: Int, host: String = "127.0.0.1", timeout: Duration = 30.seconds): Result[Listener, NetError] = {
       _checkPort(port, 0)
       vl names = _Socket(_net_look_up(host, port, true))
@@ -255,6 +265,7 @@ class Listener(vl _socket: _Socket, vl timeout: Duration) {
 // know, and the key for it. Both are PEM files. Servers can use it at the same time.
 class Certificate(vl _files: _Socket) {
   object {
+    // Reads two PEM files: the certificates and their key.
     fn read(certificates: String, key: String): Result[Certificate, NetError] = {
       _checkFile(certificates)?
       _checkFile(key)?
@@ -267,6 +278,7 @@ class Certificate(vl _files: _Socket) {
 // What a client trusts: the certificates in a PEM file, and all that the system trusts.
 class Trust(vl _files: _Socket) {
   object {
+    // Reads a PEM file with certificates.
     fn read(certificates: String): Result[Trust, NetError] = {
       _checkFile(certificates)?
       vl id = _net_certificates(certificates, "")
