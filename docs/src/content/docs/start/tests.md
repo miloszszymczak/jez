@@ -100,6 +100,10 @@ The test goes on after that, so one run shows all checks that fail. A test has a
 
 They can stand next to the code, or in the folder `test` of a project. A file in `test/orders` belongs to the [package](/jez/language/files-and-packages/) `orders`, so it can test what is `private` there.
 
+## Parts that a test replaces
+
+With [services](/jez/language/services/#tests), a test passes its own part to `inject`, such as a mailer that sends nothing. All others are those of the program.
+
 ## Which tests run
 
 | Command | Which ones |

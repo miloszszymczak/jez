@@ -20,6 +20,7 @@ Links between pages start with `/jez/`, as in `/jez/language/basics/`, because G
 | --- | --- |
 | `jez`, then `text title="Output"` | The program prints exactly this, in both kinds of build |
 | `jez`, then `text title="The program stops"` | The program prints this and ends with status 1 |
+| The same, then `text title="jez check --services"` | `jez check --services` shows this for the program |
 | `jez` with `@test`, then `text title="jez test"` | `jez test` shows this |
 | `jez`, then `text title="Compiler error"` | The compiler reports exactly this |
 | `jez` alone | The program runs and prints nothing |

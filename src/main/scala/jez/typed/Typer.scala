@@ -885,7 +885,7 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
       DataCase(data, one.name, index, one.params.map(parameters(_, typeNames, scopeFor(Place.File, typeNames))))
     }
     for notes <- notes; (made, one) <- data.cases.zip(source.cases) if data.isEnum do notes.define(made, one.name, one.span)
-    Annotations(errors).read(data, source.annotations, data.cases.zip(source.cases).map((made, one) => (made, one.annotations, one.params.getOrElse(Nil))))
+    Annotations(errors, notes).read(data, source.annotations, data.cases.zip(source.cases).map((made, one) => (made, one.annotations, one.params.getOrElse(Nil))))
     for annotation <- source.annotations.find(_.name == "service") if (data.isClass || data.isObject) && data.typeParams.isEmpty do
       if Lifting.isLifted(source.name) then errors.report(insideFunction, annotation.span) else addService(data, annotation, source.span)
     if data.isClass then
@@ -1175,7 +1175,7 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
       origin = origin,
       receiverName = receiverName
     )
-    Annotations(errors).readFunction(signature, function)
+    Annotations(errors, notes).readFunction(signature, function)
     for annotation <- function.annotations.find(_.name == "service") if signature.isService do addService(signature, annotation, function.span)
     for notes <- notes do notes.define(signature, function.name, function.span)
     later += { () =>

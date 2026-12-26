@@ -27,6 +27,7 @@ They work in the folder of the project and in all folders inside it.
 | --- | --- |
 | `jez run` | Compiles the program and runs it. What follows a `--` are its arguments, as in `jez run -- fast`. |
 | `jez build` | Writes the executable to `build/shop` |
+| `jez check --services` | Shows what each call of [`inject`](/jez/language/services/) creates |
 | `jez check` | Looks for errors in all files, also in those that the program doesn't use, and in [what only shows later](#what-check-finds) |
 | `jez add`, `jez remove`, `jez update` | Change which [packages of others](/jez/start/packages/) the project uses |
 | `jez sql check`, `jez sql migrate` | Compare the queries of the project with its [database](/jez/library/sql/#checking-queries), and bring that up to date |

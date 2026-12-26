@@ -170,7 +170,7 @@ fn main(): Unit = {
 
 A controller is a class that extends `Controller`, and only a class can be one. Its routes are the methods with one of the annotations `@get`, `@post`, `@put`, `@patch` and `@delete`. They have a path, or answer at the path of the class. `@path("/users")` before the class is what all of its paths start with.
 
-What the class needs are its arguments, as in `Users(store)`, so `main` shows how the parts of a program belong together. One object answers all requests, also at the same time. So it can't have fields that change, only `Shared`, and the compiler checks that.
+What the class needs are its arguments, as in `Users(store)`, so `main` shows how the parts of a program belong together. With [`@service`](/jez/language/services/) before the classes, the compiler does this, and `server.add` can take all controllers of the project at once. One object answers all requests, also at the same time. So it can't have fields that change, only `Shared`, and the compiler checks that.
 
 `Controller` is also a type like others, so a function can choose one, and a list can hold several:
 

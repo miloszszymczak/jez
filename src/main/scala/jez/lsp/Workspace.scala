@@ -6,8 +6,8 @@ import scala.collection.mutable
 
 import jez.{Dependencies, GitCache, Loaded, Loader, Modules, PackageIndex, Packages, Project}
 import jez.llvm.ObjectCache
-import jez.syntax.{Definition, Import, Parser, SourceError}
-import jez.typed.{Library, Notes}
+import jez.syntax.{Definition, Import, Names, Parser, SourceError}
+import jez.typed.{Annotations, Library, Notes}
 
 /** The files that an editor shows, and the projects around them. */
 final class Workspace:
@@ -81,7 +81,11 @@ final class Workspace:
           val statements = loaded.all.find(_.source.contains(source)).fold(Nil)(_.tree.statements)
           statements.collectFirst { case one: Import if one.span.start <= at && at <= one.span.end + Workspace.marker.length => one } match
             case Some(_) => imported(file, marked.substring(marked.lastIndexOf('\n', offset - 1) + 1, offset))
-            case None    => Analysis(loaded, Some(Notes.Marker(Workspace.marker, at))).notes.candidates
+            case None =>
+              val found = Analysis(loaded, Some(Notes.Marker(Workspace.marker, at))).notes.candidates
+              // An annotation that still has nothing behind it could be any of them.
+              def isAnnotation = Names.in(marked, 0).exists(one => one.isAnnotation && one.name.endsWith(Workspace.marker))
+              if found.isEmpty && isAnnotation then Annotations.candidates() else found
     }
 
   /** Uses another text for a file for a moment. */

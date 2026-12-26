@@ -95,7 +95,7 @@ private final class Completions(
       }
       val own = scope.self.toList.flatMap(self => members(self.tpe, scope)) ++ scope.owner.toList.flatMap(static(_, scope))
       val always = List(DataType.Option, DataType.Result).flatMap(_.cases).map(ofCase) :+ Candidate("Nil", Kind.Case, "List")
-      val others = List("print" -> "fn print(value): Unit", "printch" -> "fn printch(value): Unit", "input" -> "fn input(): String+").map(Candidate(_, Kind.Function, _))
+      val others = List("print" -> "fn print(value): Unit", "printch" -> "fn printch(value): Unit", "input" -> "fn input(): String+", "inject" -> "inject[T](values)").map(Candidate(_, Kind.Function, _))
       val inTests = if scope.test.isEmpty then Nil else List("check", "given", "when", "then").map(Candidate(_, Kind.Function, ""))
       val words = List("if", "else", "match", "case", "for", "while", "yield", "vl", "mt", "fn", "true", "false", "this").map(Candidate(_, Kind.Word, ""))
       distinct(local ++ needed ++ own ++ definitions ++ inTests ++ always ++ others ++ words)

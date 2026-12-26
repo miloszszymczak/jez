@@ -168,6 +168,64 @@ class LanguageServerSuite extends munit.FunSuite:
     assertEquals(offered(editor, shop.replace("\"$word", "\"$na|"), "name", "word", "greeting"), "greeting fn greeting(word: String): String; name String; word String")
   }
 
+  private val mail =
+    """trait Mailer { fn send(to: String): Unit }
+      |record Settings(name: String)
+      |@service
+      |class Smtp(settings: Settings) extends Mailer { fn send(to: String): Unit = () }
+      |""".stripMargin
+
+  editor.test("from a parameter to its service") { editor =>
+    val main =
+      """import mail.{Mailer, Settings}
+        |class Clock
+        |@service
+        |fn clock(mailer: Mailer): Clock = Clock()
+        |@service
+        |class App(mailer: Mailer, clock: Clock, all: List[Mailer], settings: Settings, retries: Int = 3) {
+        |  fn start(): Unit = mailer.send("a")
+        |}
+        |fn main(): Unit = inject[App](Settings("shop")).start()
+        |""".stripMargin
+    editor.write("project.jp", "name = shop\n")
+    editor.write("src/mail/smtp.jez", mail)
+    editor.write("test/app.jez", "import mail.{Mailer, Settings}\nclass Fake extends Mailer { fn send(to: String): Unit = () }\n@test\nfn starts(): Unit = inject[App](Fake(), Settings(\"x\")).start()\n")
+    editor.open("src/main.jez", main)
+    def targets(before: String) = editor.ask("implementation", "src/main.jez", after(main, before)).toOption.get.items.toList.map { one =>
+      s"${one("uri").text.get.stripPrefix(editor.folder.toUri.toString)}:${editor.place(one("range"))}"
+    }
+    assertEquals(editor.errorsIn("src/main.jez"), Nil)
+    assertEquals(editor.shown("test/app.jez"), Nil)
+    val (smtp, fake, passed) = ("src/mail/smtp.jez:4:7", "test/app.jez:2:7", "test/app.jez:4:33")
+    assertEquals(targets("class App(mail"), List(smtp, passed))
+    assertEquals(targets("Mailer, clo"), List("src/main.jez:4:4"))
+    assertEquals(targets("clock(mail"), List(smtp, passed))
+    assertEquals(targets("Clock, al"), List(smtp, passed))
+    assertEquals(targets("Unit = mail"), List(smtp, passed))
+    assertEquals(targets("[Mailer], sett").take(1), List("src/main.jez:9:31"))
+    assertEquals(targets("Settings, retr"), Nil)
+    assertEquals(targets("App(mailer: Mai"), List(smtp, fake))
+    // Without an answer to which one, both are worth a look.
+    editor.change("src/main.jez", main + "@service\nclass Other extends Mailer { fn send(to: String): Unit = () }\n")
+    assertEquals(targets("class App(mail"), List(smtp, "src/main.jez:11:7", passed))
+  }
+
+  editor.test("completion of annotations") { editor =>
+    editor.write("project.jp", "name = shop\n")
+    editor.open("src/main.jez", "")
+    def at(text: String, wanted: String*) = offered(editor, text, wanted*)
+    val all = "alias; cookie; decimal; delete; get; header; name; names; patch; path; post; put; service; skip; table; tag; test"
+    assertEquals(at("@se|\nclass A"), "path; service")
+    assertEquals(at("@|\nobject A"), "service")
+    assertEquals(at("@service @|\nclass A"), "path; service")
+    assertEquals(at("@|\nfn f(): Int = 1"), "delete; get; patch; post; put; service; test")
+    assertEquals(at("record A(@| x: Int)"), "alias; decimal; name; skip")
+    assertEquals(at("fn f(): Int = 1\n@|"), all)
+    assertEquals(at("// @|"), "")
+    assertEquals(at("fn f(): String = \"a@|\""), "")
+    assertEquals(at("fn main(): Unit = inj|", "inject"), "inject inject[T](values)")
+  }
+
   editor.test("help with arguments") { editor =>
     project(editor)
     def help(line: String) =

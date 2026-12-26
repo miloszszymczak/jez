@@ -34,8 +34,9 @@ Every editor that knows the Language Server Protocol can start `jez lsp`, which 
 | Errors | In all files of the [project](/jez/start/projects/) while you type, also in those that no program uses yet. A file outside of a project is checked together with the files next to it. |
 | Types | Of the name under the pointer, with the comment above its definition |
 | Go to definition | Also into the library |
+| Go to implementations | From a trait to what extends it, and from a parameter of a [service](/jez/language/services/) to what `inject` gives it |
 | References | In all files of the project |
-| Completion | Names, members, cases and packages |
+| Completion | Names, members, cases, packages, and annotations behind `@` |
 | Arguments | The parameters of a call while you write it |
 | Rename | Everywhere, with the methods that replace each other. It refuses names that would then mean something else. |
 | Hints | The types of values and parameters that don't have one written, and `copy` where a value [is copied](/jez/language/generics/) to use it as a more general type |

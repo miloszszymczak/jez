@@ -30,6 +30,9 @@ private[jez] final class Notes(val marker: Option[Notes.Marker] = None, onlyDefi
   val missingCases: ListBuffer[Missing] = ListBuffer.empty
   val missingMethods: ListBuffer[Missing] = ListBuffer.empty
 
+  /** What the parameters of services get from calls of `inject`. */
+  val injected: ListBuffer[Injected] = ListBuffer.empty
+
   /** Texts that solve an error if they stand in the place of others. */
   val replacements: ListBuffer[Replacement] = ListBuffer.empty
 
@@ -64,6 +67,9 @@ private[jez] object Notes:
   final case class Undefined(name: String, span: Span, isMember: Boolean)
   final case class Missing(span: Span, lines: List[String])
   final case class Replacement(title: String, span: Span, text: String)
+
+  /** `source` is the class or function of the service, or the place of the value that was passed. */
+  final case class Injected(parameter: Variable, source: DataType | Signature | Span)
 
   final case class Defined(name: String, span: Span)
 

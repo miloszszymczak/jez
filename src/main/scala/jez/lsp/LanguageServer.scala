@@ -140,6 +140,7 @@ final class LanguageServer(input: InputStream, output: OutputStream, pause: Int 
         Json.Null
       case "textDocument/hover"             => at(file, params)(hover)
       case "textDocument/definition"        => at(file, params)(definition)
+      case "textDocument/implementation"    => at(file, params)((analysis, one) => of(analysis.implementationsOf(one).map(location(analysis, _))))
       case "textDocument/documentHighlight" => at(file, params)((analysis, one) => of(referencesIn(analysis, one, Some(file)).map(r => obj("range" -> rangeOf(analysis, r.place)))))
       case "textDocument/references" =>
         val withDefinition = params("context")("includeDeclaration").bool.getOrElse(true)
@@ -167,10 +168,11 @@ final class LanguageServer(input: InputStream, output: OutputStream, pause: Int 
     "textDocumentSync" -> obj("openClose" -> true, "change" -> 1, "save" -> true),
     "hoverProvider" -> true,
     "definitionProvider" -> true,
+    "implementationProvider" -> true,
     "referencesProvider" -> true,
     "documentHighlightProvider" -> true,
     "documentSymbolProvider" -> true,
-    "completionProvider" -> obj("triggerCharacters" -> of(List("."))),
+    "completionProvider" -> obj("triggerCharacters" -> of(List(".", "@"))),
     "signatureHelpProvider" -> obj("triggerCharacters" -> of(List("(", ","))),
     "renameProvider" -> obj("prepareProvider" -> true),
     "inlayHintProvider" -> true,

@@ -10,7 +10,7 @@ import jez.syntax.{Annotation, Span, TextPiece}
 final case class Naming(name: String, aliases: List[String] = Nil, isSkipped: Boolean = false, digits: Option[(Int, Int)] = None, isGiven: Boolean = false)
 
 /** Reads annotations such as `@name("e-mail")`. Only jez itself defines them. */
-private final class Annotations(errors: Errors):
+private final class Annotations(errors: Errors, notes: Option[Notes]):
   import Annotations.*
 
   /** Applies the annotations of a type to its cases and their fields. */
@@ -114,6 +114,7 @@ private final class Annotations(errors: Errors):
     annotations.find(_.name == name).filter(_ => known(name).contains(place))
 
   private def checkPlaces(annotations: List[Annotation], place: Place): Unit =
+    for notes <- notes; annotation <- annotations if notes.isMarked(annotation.name) do notes.offer(candidates(Some(place)))
     for annotation <- annotations do
       known.get(annotation.name) match
         case None => errors.report(s"there is no annotation '@${annotation.name}'. jez has ${known.keys.map(name => s"'@$name'").mkString(", ")}", annotation.span)
@@ -161,7 +162,7 @@ private final class Annotations(errors: Errors):
       errors.report(if first == name then s"'$name' has the name '$outside' twice" else s"the $what '$first' and '$name' both have the name '$outside'", span)
 
 private[jez] object Annotations:
-  private enum Place(val name: String):
+  private[typed] enum Place(val name: String):
     case Record extends Place("a record")
     case Enum extends Place("an enum")
     case Field extends Place("a field")
@@ -193,6 +194,10 @@ private[jez] object Annotations:
     "test" -> List(Place.Function),
     "service" -> List(Place.Class, Place.Object, Place.Function)
   )
+
+  /** The annotations for an editor, only those for a place if that is known. */
+  private[jez] def candidates(place: Option[Place] = None): List[Notes.Candidate] =
+    known.toList.filter((_, places) => place.forall(places.contains)).map((name, _) => Notes.Candidate(name, Notes.Kind.Word, ""))
 
   private val examples = Map("name" -> "e-mail", "alias" -> "mail", "tag" -> "kind", "table" -> "users", "header" -> "X-Id", "cookie" -> "session", "test" -> "large orders get a discount") ++ ("path" :: methods.keys.toList).map(_ -> "/users")
 

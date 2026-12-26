@@ -1,6 +1,6 @@
 # Services
 
-Planned on 2026-12-26. Stages 1 to 4 are built, the last one is not.
+Planned on 2026-12-26. All five stages are built.
 
 A program names its parts with `@service`, and the compiler writes the code that creates them and passes them to each other. Nothing happens by name or by looking types up while the program runs: a part that is missing is an error of the compiler, and the finished program is the same as one wired by hand.
 
@@ -171,6 +171,12 @@ Stage 1 is useful without the others.
 - **What only the `Store` uses** is created inside of the `Shared`, so it can change too. If something else uses it as well and it can change, the compiler refuses it as in code written by hand. This also covers the fields of fields: a service gets its parts only from its parameters, so whoever holds the same `Store` has asked for it.
 - **A `Store` that was passed without a `Shared`** is an error where a `Shared[Store]` is needed. Otherwise, there would be two of them.
 - Two controllers that change one `Store` give the right counts with 50 requests at once, and ThreadSanitizer finds no races.
+
+### Stage 5, on 2026-12-26
+
+- **The page** [Services](../docs/src/content/docs/language/services.md) has a web shop with a file for each part. `DocsSuite` runs it, and also compares what `jez check --services` shows.
+- **Go to implementations** leads from a parameter to all that any `inject` gives it: first the services, then the values that were passed, such as a fake one in a test. If two services fit, it leads to both. From a trait, it leads to the types that extend it.
+- **Completion** behind `@` offers the annotations that can stand there, and all of them if nothing comes behind yet. It isn't offered in texts and comments. `inject` is among the names.
 
 ## Left out for now
 

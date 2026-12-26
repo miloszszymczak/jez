@@ -30,7 +30,9 @@ class DocsSuite extends Databases:
         // A file that the sample imports is only checked as a part of it.
         if !isImported(block) then
           val files = blocks.take(index).reverse.takeWhile(isImported).reverse
-          check(block, blocks.lift(index + 1).filter(_.language == "text"), inFolders(files))
+          val shown = blocks.drop(index + 1).takeWhile(_.language == "text")
+          check(block, shown.headOption, inFolders(files))
+          for services <- shown.find(_.title.contains("jez check --services")) do assertNoDiff(servicesIn(block.code, inFolders(files)), services.code)
       }
 
   test("there are samples to check") {
@@ -64,6 +66,10 @@ class DocsSuite extends Databases:
     for mode <- BuildMode.values do
       val outcome = run(source, mode, packages)
       assertEquals((outcome.status, withoutHashes(outcome.output + withoutLeaks(outcome.errors))), (status, withoutHashes(expected)), mode)
+
+  /** What `jez check --services` shows for the sample. */
+  private def servicesIn(source: String, packages: Packages): String =
+    Compiler().injectionsIn(Loader.load("main.jez", source, packages, Nil)).fold(fail(_), _.mkString("\n\n") + "\n")
 
   /** What `jez test` shows for the sample. */
   private def testsIn(source: String, packages: Packages): String =
@@ -120,7 +126,9 @@ object DocsSuite:
   /** Whether the title is a file in a folder, for the sample that comes next. */
   private def isImported(block: Block): Boolean = block.language == "jez" && block.title.exists(_.matches(".+/.+\\.jez"))
 
-  private def inFolders(files: List[Block]): Packages = path =>
-    files.map(file => file.title.get -> file.code).filter((name, _) => name.split('/').init.toList == path)
+  private def inFolders(all: List[Block]): Packages = new Packages:
+    private def folderOf(name: String) = name.split('/').init.toList
+    def files(path: List[String]): List[(String, String)] = all.map(file => file.title.get -> file.code).filter((name, _) => folderOf(name) == path)
+    override def folders: List[List[String]] = all.map(file => folderOf(file.title.get)).distinct
 
   private def definesMain(code: String): Boolean = code.linesIterator.exists(_.startsWith("fn main("))

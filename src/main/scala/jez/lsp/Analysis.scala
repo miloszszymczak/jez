@@ -141,6 +141,23 @@ final class Analysis(loaded: Loaded, marker: Option[Notes.Marker] = None):
     val all = family(key)
     references.filter(_.key.exists(all))
 
+  /** Where what a name stands for comes from: what `inject` gives a parameter, or the types that extend a trait. */
+  def implementationsOf(one: Reference): List[Span] =
+    def nameOf(what: AnyRef) = placeOf(what).collect { case (key, span) if !key.isLibrary => span }
+    val given_ = notes.injected.toList.filter(found => one.key.isDefined && keyOf(found.parameter) == one.key).map(_.source)
+    val (passed, services) = given_.partitionMap {
+      case span: Span                     => Left(span)
+      case service: (DataType | Signature) => Right(service)
+    }
+    val extending = one.what match
+      case data: DataType if data.isTrait =>
+        notes.definitions.keySet.toArray.toList.collect {
+          case other: DataType if (other ne data) && Members.ancestors(other.self).exists(_.definition eq data) => other
+        }
+      case _ => Nil
+    val definitions = (services ++ extending).flatMap(nameOf).sortBy(_.start)
+    (definitions ++ passed).distinct
+
   // What a name is
 
   private lazy val parameters: java.util.Set[AnyRef] = identities {

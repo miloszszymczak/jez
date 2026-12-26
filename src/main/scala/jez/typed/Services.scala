@@ -34,9 +34,9 @@ final case class Service(definition: DataType | Signature, place: String, file: 
 final case class Injection(span: Span, lines: List[String])
 
 /** Writes the code for `inject[App](settings)`, which creates an `App` and the services that it needs. `fits` tells
-  * whether a value has a type or extends it, and `convert` makes it one of that type. `take` gets all services that matter.
+  * whether a value has a type or extends it, and `convert` makes it one of that type. `take` gets all services that matter, and `note` what each parameter gets.
   */
-private final class Services(all: List[Service], errors: Errors, fits: (Expr, Type) => Boolean, convert: (Expr, Type, Span) => Option[Expr], take: Service => Unit):
+private final class Services(all: List[Service], errors: Errors, fits: (Expr, Type) => Boolean, convert: (Expr, Type, Span) => Option[Expr], take: Service => Unit, note: Notes.Injected => Unit):
   import Services.*
 
   /** `given_` are the values that were passed, each of them a variable or a fixed value. */
@@ -70,7 +70,10 @@ private final class Services(all: List[Service], errors: Errors, fits: (Expr, Ty
         if passed.nonEmpty then wrong(s"one ${tpe.show}, but ${passed.length} passed values fit: ${listed(passed.map(typeOf))}. Pass only one of them")
         else
           for one <- services do take(one.service)
+          got(services.map(_.service.definition))
           wrong(s"one ${tpe.show}, but ${services.length} services fit: ${listed(services.map(_.service.shown))}. Ask for one of these types, or pass one to 'inject'")
+
+      def got(sources: List[DataType | Signature | Span]) = for parameter <- need.parameter; source <- sources do note(Notes.Injected(parameter, source))
 
       /** The one value that fits. The inner result is empty if there is none. */
       def one(tpe: Type): Option[Option[Expr]] =
@@ -80,10 +83,12 @@ private final class Services(all: List[Service], errors: Errors, fits: (Expr, Ty
           case (Nil, _) if alone.isDefined => wrong(s"a ${tpe.show}, but a ${alone.get.show} was passed without a Shared. Something could change it without the lock, so pass a ${tpe.show}")
           case (List(index), _) =>
             notes += s"the passed ${typeOf(index)}${without(services)}"
+            got(List(given_(index)._2))
             use(index, tpe).map(Some(_))
           case (Nil, Nil) => Some(None)
           case (Nil, List(service)) =>
             notes += service.described + (if need.hasDefault then ", not the default value, because a service fits" else "")
+            got(List(service.service.definition))
             create(service, tpe, need.label, isLast = path.isEmpty).map(Some(_))
           case _ => twice(tpe, passed, services)
       def missing: Option[Answer] =
@@ -110,9 +115,11 @@ private final class Services(all: List[Service], errors: Errors, fits: (Expr, Ty
             val found =
               if passed.nonEmpty then
                 notes += s"the passed ${listed(passed.map(typeOf))}${without(services)}"
+                got(passed.map(given_(_)._2))
                 passed.map(use(_, element))
               else
                 notes += (if services.isEmpty then s"an empty ${definition.name}, because nothing fits" else services.map(_.described).mkString(", "))
+                got(services.map(_.service.definition))
                 services.map(create(_, element, need.label, isLast = false))
             Option.when(found.forall(_.isDefined))(Answer.Value(Expr.FromArray(Expr.MakeArray(element, found.flatten), tpe)))
         case tpe => one(tpe).flatMap(_.fold(missing)(found => Some(Answer.Value(found))))
@@ -195,7 +202,7 @@ private final class Services(all: List[Service], errors: Errors, fits: (Expr, Ty
     private def creation(service: Service): Option[Expr] =
       val notes = service.parameters.map { parameter =>
         val note = ListBuffer.empty[String]
-        (parameter, note, answer(Need(s"'${parameter.name}' of ${service.shown}", parameter.variable.tpe, parameter.hasDefault), note))
+        (parameter, note, answer(Need(s"'${parameter.name}' of ${service.shown}", parameter.variable.tpe, parameter.hasDefault, Some(parameter.variable)), note))
       }
       count += 1
       val kind = service.definition match
@@ -209,7 +216,7 @@ private final class Services(all: List[Service], errors: Errors, fits: (Expr, Ty
       }
 
 private object Services:
-  private final case class Need(label: String, tpe: Type, hasDefault: Boolean)
+  private final case class Need(label: String, tpe: Type, hasDefault: Boolean, parameter: Option[Variable] = None)
 
   /** A service that fits, and what it is inside of a `Shared` if that is needed. */
   private final case class Fitting(service: Service, inner: Option[Type]):

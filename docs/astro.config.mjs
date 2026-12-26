@@ -31,6 +31,7 @@ export default defineConfig({
             'language/functions',
             'language/records-and-enums',
             'language/classes-and-traits',
+            'language/services',
             'language/generics',
             'language/loops',
             'language/errors',
