@@ -62,6 +62,7 @@ folders { source = src, test = test }
 | `main` | The file with the `main` to start from. `src/main.jez` if it exists. Without one, the project is only for others to use. |
 | `dependencies` | [Packages of others](/jez/start/packages/) |
 | `sql` | The [database](/jez/library/sql/#migrations) for `jez sql`, as in `sql { database = "postgres://...", migrations = migrations }` |
+| `native` | Only for [native packages](/jez/start/packages/#native-packages), which contain C |
 | `description`, `license` | For people who look at the project |
 | `folders` | Where the source files and the tests are. `src` and `test` are the usual ones. |
 

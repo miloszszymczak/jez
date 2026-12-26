@@ -1,0 +1,5 @@
+name = avro
+version = 0.1.0
+description = "Files, values and messages of Avro 1.12"
+license = MPL-2.0
+native = 1

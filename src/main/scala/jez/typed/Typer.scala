@@ -380,6 +380,11 @@ private final class Typer(private val file: ProgramFile, isMain: Boolean, privat
       -- ownAliases.keys
     aliases = (for case (name, List(found)) <- outside; alias <- found.typer.ownAliases.get(found.name) yield name -> alias) ++ ownAliases
 
+  /** A function that only the compiler calls, from a package of the library that this file imports. */
+  def importedFunction(name: String): Option[Signature] =
+    val paths = file.imports.map(_.path) ++ file.packages.values ++ file.fromTypes.map(_.path)
+    standard.flatMap(library => paths.distinct.flatMap(library.filesIn).flatMap(_.functions.get(name)).headOption)
+
   /** Whether several files define a name that this file can use. */
   def isAmbiguous(name: String): Boolean = outside.get(name).exists(_.length > 1)
 

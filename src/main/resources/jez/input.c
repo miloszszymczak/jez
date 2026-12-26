@@ -9,7 +9,7 @@ void jez_start(int32_t count, char **values) {
 }
 
 // Puts U+FFFD in place of each byte that isn't part of a character in UTF-8.
-static Text *readable_text(const char *bytes, size_t length) {
+Text *readable_text(const char *bytes, size_t length) {
   if (length > INT32_MAX / 3) jez_stop("a text from outside the program is too long", 43);
   const unsigned char *b = (const unsigned char *)bytes;
   if (is_utf8(b, (int32_t)length)) return text_of(bytes, (int64_t)length);

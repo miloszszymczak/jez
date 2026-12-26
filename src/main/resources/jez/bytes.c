@@ -1,8 +1,6 @@
 // Bytes as text, in hexadecimal digits and in Base64. The arrays that these
 // functions fill have room for the longest result.
 
-#define BYTES(array) ((unsigned char *)((array) + 1))
-
 void jez_bytes_from_text(const Text *text, Array *to) { memcpy(BYTES(to), text->bytes, (size_t)text->length); }
 
 // Copies into an array with enough room.
@@ -24,7 +22,7 @@ Text *jez_bytes_hex(const Array *from) {
   return result;
 }
 
-static int hex_digit(char c) {
+int hex_digit(char c) {
   if (c >= '0' && c <= '9') return c - '0';
   if (c >= 'a' && c <= 'f') return c - 'a' + 10;
   return c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
@@ -69,7 +67,7 @@ Text *jez_bytes_base64(const Array *from, bool is_for_url) {
   return result;
 }
 
-static int base64_digit(char c) {
+int base64_digit(char c) {
   if (c >= 'A' && c <= 'Z') return c - 'A';
   if (c >= 'a' && c <= 'z') return c - 'a' + 26;
   if (c >= '0' && c <= '9') return c - '0' + 52;

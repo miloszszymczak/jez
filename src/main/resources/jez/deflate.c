@@ -2,12 +2,7 @@
 //
 // Both directions add to a `ByteBuffer`, whose memory belongs to the caller.
 
-typedef struct {
-  unsigned char *bytes;
-  size_t length, capacity;
-} ByteBuffer;
-
-static void byte_room(ByteBuffer *out, size_t more) {
+void byte_room(ByteBuffer *out, size_t more) {
   if (out->capacity - out->length >= more) return;
   size_t capacity = (out->length + more) * 2;
   unsigned char *bytes = realloc(out->bytes, capacity);
@@ -16,24 +11,10 @@ static void byte_room(ByteBuffer *out, size_t more) {
   out->capacity = capacity;
 }
 
-static void byte_add(ByteBuffer *out, const void *bytes, size_t length) {
+void byte_add(ByteBuffer *out, const void *bytes, size_t length) {
   byte_room(out, length + 1);
   if (length > 0) memcpy(out->bytes + out->length, bytes, length);
   out->length += length;
-}
-
-// Copies `length` bytes from `distance` before the end. The two places can overlap.
-static inline void byte_repeat(ByteBuffer *out, size_t distance, size_t length) {
-  byte_room(out, length + 8);
-  unsigned char *to = out->bytes + out->length;
-  const unsigned char *from = to - distance;
-  out->length += length;
-  if (distance >= 8) {
-    // Up to 7 bytes behind the end are overwritten, and there is room for them.
-    for (size_t done = 0; done < length; done += 8) memcpy(to + done, from + done, 8);
-  } else {
-    for (size_t i = 0; i < length; i++) to[i] = from[i];
-  }
 }
 
 static const uint16_t deflate_length_base[] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
@@ -173,7 +154,7 @@ static bool inflate_tables(BitReader *r, InflateTable *literals, InflateTable *d
 
 // Adds what the bytes stand for. `used` gets how many of them belong to it. Returns false if they are damaged,
 // or if there would be more than `limit` bytes.
-static bool inflate(const unsigned char *bytes, size_t length, ByteBuffer *out, size_t limit, size_t *used) {
+bool inflate(const unsigned char *bytes, size_t length, ByteBuffer *out, size_t limit, size_t *used) {
   BitReader r = {.at = bytes, .end = bytes + length};
   size_t start = out->length;
   InflateTable *tables = malloc(2 * sizeof *tables);
@@ -474,18 +455,6 @@ static inline uint32_t deflate_hash(const unsigned char *at) {
   return four * 2654435761u >> 17;
 }
 
-static inline int deflate_same(const unsigned char *a, const unsigned char *b, int limit) {
-  int length = 0;
-  for (; length + 8 <= limit; length += 8) {
-    uint64_t left, right;
-    memcpy(&left, a + length, 8);
-    memcpy(&right, b + length, 8);
-    if (left != right) return length + (__builtin_ctzll(left ^ right) >> 3);
-  }
-  while (length < limit && a[length] == b[length]) length++;
-  return length;
-}
-
 // Looks for the longest text before `at` that is the same, if it is longer than `least`.
 static int deflate_find(const Deflater *d, const unsigned char *bytes, int32_t at, int32_t length, int least, int *distance) {
   int limit = length - at < 258 ? length - at : 258, best = least;
@@ -526,7 +495,7 @@ static inline void deflate_token(Deflater *d, int value, int distance) {
 }
 
 // `length` has to fit in 31 bits.
-static void deflate(const unsigned char *bytes, size_t size, ByteBuffer *out) {
+void deflate(const unsigned char *bytes, size_t size, ByteBuffer *out) {
   Deflater *d = malloc(sizeof *d);
   if (d == NULL) out_of_memory();
   memset(d->heads, 0xff, sizeof d->heads);
@@ -574,4 +543,32 @@ static void deflate(const unsigned char *bytes, size_t size, ByteBuffer *out) {
   } while (at < length);
   bits_end(&w);
   free(d);
+}
+
+// The checksum of gzip
+
+static uint32_t crc32_table[4][256];
+
+static void crc32_prepare(void) {
+  for (uint32_t i = 0; i < 256; i++) {
+    uint32_t crc = i;
+    for (int bit = 0; bit < 8; bit++) crc = crc >> 1 ^ (0xedb88320 & -(crc & 1));
+    crc32_table[0][i] = crc;
+  }
+  for (int t = 1; t < 4; t++)
+    for (int i = 0; i < 256; i++) crc32_table[t][i] = crc32_table[t - 1][i] >> 8 ^ crc32_table[0][crc32_table[t - 1][i] & 255];
+}
+
+uint32_t crc32_of(const unsigned char *bytes, size_t length) {
+  static pthread_once_t once = PTHREAD_ONCE_INIT;
+  pthread_once(&once, crc32_prepare);
+  uint32_t crc = 0xffffffff;
+  for (; length >= 4; bytes += 4, length -= 4) {
+    uint32_t four;
+    memcpy(&four, bytes, 4);
+    crc ^= four;
+    crc = crc32_table[3][crc & 255] ^ crc32_table[2][crc >> 8 & 255] ^ crc32_table[1][crc >> 16 & 255] ^ crc32_table[0][crc >> 24];
+  }
+  for (; length > 0; bytes++, length--) crc = crc >> 8 ^ crc32_table[0][(crc ^ *bytes) & 255];
+  return ~crc;
 }

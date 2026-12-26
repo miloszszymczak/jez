@@ -63,7 +63,7 @@ trait Databases extends Certificates:
     s"""|import jez.json.*
         |import jez.net.*
         |import jez.sql.*
-        |import jez.sql.postgres.Postgres
+        |import postgres.Postgres
         |import jez.time.*
         |
         |$more

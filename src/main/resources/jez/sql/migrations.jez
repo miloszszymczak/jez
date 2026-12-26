@@ -94,4 +94,3 @@ private fn _inFile(path: String, error: Error): Error = error match {
 }
 
 fn _sql_digest(text: String): String = _native
-fn _sql_setting(name: String): String = _native

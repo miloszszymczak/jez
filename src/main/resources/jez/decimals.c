@@ -1048,6 +1048,6 @@ __attribute__((unused)) static double text_to_decimal(const char *bytes, int32_t
   return decimal_bits_double(decimal_text_bits(bytes, length, 52, 1023));
 }
 
-__attribute__((unused)) static float text_to_single(const char *bytes, int32_t length) {
+float text_to_single(const char *bytes, int32_t length) {
   return decimal_bits_float((uint32_t)decimal_text_bits(bytes, length, 23, 127));
 }

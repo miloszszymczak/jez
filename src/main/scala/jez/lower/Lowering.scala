@@ -5,6 +5,7 @@ import scala.collection.mutable
 import jez.core
 import jez.core.{BinaryOp, CheckedOp, Effect, Pass, Report}
 import jez.core.Expr as Core
+import jez.llvm.NativeCode
 import jez.syntax.{SourceError, Sources, Span}
 import jez.typed.*
 
@@ -33,7 +34,7 @@ object Lowering:
     * generic definition compares or prints functions.
     */
   def lower(program: Program, mode: BuildMode, sources: Sources, without: Set[Pass] = Set.empty, report: Option[Report] = None): Either[String, core.Program] =
-    attempt(program, mode, sources, without, report)(_.program(program.main, program.others))
+    attempt(program, mode, sources, without, report)(_.program(program.main, program.others)).map(_.copy(parts = NativeCode.of(Library.nativesIn(program.imported))))
 
   /** What the compiler decides about the steps of `Dataset`s and of chains, for tests. */
   private[jez] def decisions(program: Program, mode: BuildMode, sources: Sources): Either[String, List[Boolean]] =

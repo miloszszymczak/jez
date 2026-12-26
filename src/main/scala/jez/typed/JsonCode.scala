@@ -456,7 +456,7 @@ private[jez] object JsonCode:
     else Option.when(requirement.name == "_Readable")(true)
 
   private def isForAvro(requirement: DataType): Boolean =
-    requirement.isLibrary && requirement.origin == AvroSchemas.path.mkString(".") && Set("_AvroWritten", "_AvroReadable")(requirement.name)
+    requirement.isImported && Set("_AvroWritten", "_AvroReadable")(requirement.name)
 
   /** The message for a type that can't be what `requirement` says, if there is a problem. */
   def message(requirement: DataType, tpe: Type): Option[String] =

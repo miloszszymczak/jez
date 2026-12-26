@@ -1,6 +1,16 @@
 // Files of Avro, and single values. A file starts with its schema. After that come blocks of rows, each compressed on
 // its own and with the same 16 bytes behind it, which are random for each file.
 
+#include <sys/random.h>
+
+#include "jez.h"
+#include "jez-json.h"
+
+#include "avro/codecs.c"
+#include "avro/schema.c"
+#include "avro/read.c"
+#include "avro/write.c"
+
 typedef enum { AVRO_CODEC_NONE, AVRO_CODEC_DEFLATE, AVRO_CODEC_SNAPPY, AVRO_CODEC_ZSTANDARD, AVRO_CODECS } AvroCodec;
 
 static const char *const avro_codecs[] = {"null", "deflate", "snappy", "zstandard"};

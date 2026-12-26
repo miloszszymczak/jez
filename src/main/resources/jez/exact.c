@@ -4,30 +4,25 @@
 // A function that calculates returns whether there is a result, and keeps it for
 // 'jez_decimal_high', 'jez_decimal_low' and 'jez_decimal_scale'.
 
-enum { EXACT_DIGITS = 38, WIDE_WORDS = 8 };
 typedef enum { HALF_EVEN, HALF_UP, HALF_DOWN, ROUND_UP, ROUND_DOWN, CEILING, FLOOR } ExactRounding;
-typedef unsigned __int128 Exact;
 
-// A number of 256 bits, with the lowest ones first.
-typedef struct { uint32_t words[WIDE_WORDS]; } Wide;
-
-static _Thread_local struct { int64_t high, low; int32_t scale; } exact_result;
+_Thread_local ExactResult exact_result;
 
 int64_t jez_decimal_high(void) { return exact_result.high; }
 int64_t jez_decimal_low(void) { return exact_result.low; }
 int32_t jez_decimal_scale(void) { return exact_result.scale; }
 
-static Exact exact_power(int32_t exponent) {
+Exact exact_power(int32_t exponent) {
   static const uint64_t small[] = {1u, 10u, 100u, 1000u, 10000u, 100000u, 1000000u, 10000000u, 100000000u, 1000000000u, 10000000000u, 100000000000u, 1000000000000u, 10000000000000u, 100000000000000u, 1000000000000000u, 10000000000000000u, 100000000000000000u, 1000000000000000000u, 10000000000000000000u};
   return exponent < 20 ? small[exponent] : (Exact)small[19] * small[exponent - 19];
 }
 
-static Exact exact_size(int64_t high, int64_t low) {
+Exact exact_size(int64_t high, int64_t low) {
   Exact value = (Exact)(uint64_t)high << 64 | (uint64_t)low;
   return high < 0 ? -value : value;
 }
 
-static bool exact_give(bool is_negative, Exact size, int32_t scale) {
+bool exact_give(bool is_negative, Exact size, int32_t scale) {
   if (size >= exact_power(EXACT_DIGITS)) return false;
   Exact value = is_negative ? -size : size;
   exact_result.high = (int64_t)(uint64_t)(value >> 64);
@@ -36,7 +31,7 @@ static bool exact_give(bool is_negative, Exact size, int32_t scale) {
   return true;
 }
 
-static int32_t exact_digits(Exact value) {
+int32_t exact_digits(Exact value) {
   int32_t digits = 0;
   while (digits < EXACT_DIGITS && value >= exact_power(digits)) digits++;
   return digits;
@@ -96,7 +91,7 @@ static Wide wide_minus(const Wide *a, const Wide *b) {
   return result;
 }
 
-static int wide_size(const Wide *value) {
+int wide_size(const Wide *value) {
   int size = WIDE_WORDS;
   while (size > 0 && value->words[size - 1] == 0) size--;
   return size;
@@ -342,7 +337,7 @@ Text *jez_decimal_text(int64_t high, int64_t low, int32_t scale) {
 }
 
 // Reads '-12.50' or '1.5e3'. Returns 0, or 1 if this is not a number, or 2 if it needs more than 38 digits.
-static int32_t exact_read(const char *at, int64_t length) {
+int32_t exact_read(const char *at, int64_t length) {
   const char *end = at + length;
   bool is_negative = at < end && *at == '-';
   if (at < end && (*at == '-' || *at == '+')) at++;

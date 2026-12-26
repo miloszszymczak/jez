@@ -1,4 +1,4 @@
-// The package 'jez.sql.postgres': connections to PostgreSQL from version 14 on. The
+// The package 'postgres': connections to PostgreSQL from version 14 on. The
 // functions without code are in 'postgres.c'.
 //
 // Each connection has one 'Future' that reads. Whoever asks writes the query itself if

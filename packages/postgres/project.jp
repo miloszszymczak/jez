@@ -1,0 +1,5 @@
+name = postgres
+version = 0.1.0
+description = "The driver for PostgreSQL, from version 14 on"
+license = MPL-2.0
+native = 1

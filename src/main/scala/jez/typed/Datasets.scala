@@ -249,8 +249,8 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
     val missing = needsAll(data.tpe, name)
     if missing.isDefined then return bodies.invalid(missing.get, span)
     if name == "writeCsv" then return writeCsv(data, written, span, scope)
-    if name == "writeJsonl" then return writeObjects(data, name, JsonCode.path, written, span, scope)
-    if name == "writeAvro" then return writeObjects(data, name, AvroSchemas.path, written, span, scope)
+    if name == "writeJsonl" then return writeObjects(data, name, written, span, scope)
+    if name == "writeAvro" then return writeObjects(data, name, written, span, scope)
     val named = Set("reverse")
     for arg <- written do
       if arg.spread then errors.report("only a parameter with '*' takes an argument with '*'", arg.span)
@@ -708,7 +708,9 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
   /** Rows of JSONL or Avro, which one function adds. */
   private def readObjects(element: Type, name: String, args: List[syntax.Argument], inChunks: Boolean, call: syntax.Expr.Call, scope: Scope): Expr =
     val isAvro = name == "readAvro"
-    val function = Library.standard.function(if isAvro then AvroSchemas.path else JsonCode.path, s"_$name${if inChunks then "InChunks" else ""}")
+    val behind = functionFor(name, s"_$name${if inChunks then "InChunks" else ""}")
+    if behind.isEmpty then return bodies.invalid(needsAvro(name), call.span)
+    val function = behind.get
     val written = fileOptions(function, name, if isAvro then "schema" else "add", args, call.span, scope)
     // A Json takes what the file has.
     val isFree = isAvro && JsonCode.isOwn(element, "Json")
@@ -722,6 +724,14 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
       val rows = Variable("rows", add.parameters.last.variable.tpe.replace(Map(add.typeParams.head -> element)), mutable = false)
       callWith(function, element, written, schema.toList :+ Expr.Lambda(List(reader, rows), this.call(add, None, List(element), List(Expr.Read(reader), Expr.Read(rows)), call.span)), call.span)
 
+  /** The function behind an operation. The one for Avro is in a package, which the file has to import. */
+  private def functionFor(operation: String, name: String): Option[Signature] =
+    if operation.endsWith("Avro") then typer.importedFunction(name) else Some(Library.standard.function(JsonCode.path, name))
+
+  private def needsAvro(operation: String): String =
+    val name = AvroSchemas.packageName
+    s"'$operation' needs the package '$name'. Add it with 'jez add $name', and write 'import $name.*'"
+
   private def checkJson(tpe: Type, requirement: String, span: Span): Unit = typer.whenKnown {
     for message <- JsonCode.message(Library.standard.requirement(JsonCode.path, requirement), tpe) do errors.report(message, span)
   }
@@ -729,8 +739,10 @@ private final class Datasets(bodies: Bodies, typer: Typer, errors: Errors, infer
   private def check(message: => Option[String], span: Span): Unit = typer.whenKnown(for text <- message do errors.report(text, span))
 
   /** Types `data.writeJsonl(...)` and `data.writeAvro(...)`. Columns become the keys of an object, and a row that is one value stands for itself. */
-  private def writeObjects(data: Expr, name: String, path: List[String], args: List[syntax.Argument], span: Span, scope: Scope): Expr =
-    val function = Library.standard.function(path, s"_$name")
+  private def writeObjects(data: Expr, name: String, args: List[syntax.Argument], span: Span, scope: Scope): Expr =
+    val behind = functionFor(name, s"_$name")
+    if behind.isEmpty then return bodies.invalid(needsAvro(name), span)
+    val function = behind.get
     val written = fileOptions(function, name, "rows", args, span, scope)
     val row = Variable("row", elementOf(data), mutable = false)
     val start = Expr.Read(row)

@@ -5,7 +5,7 @@
 #include <glob.h>
 #include <sys/stat.h>
 
-static char *copy_of(const Text *text) {
+char *copy_of(const Text *text) {
   char *copy = malloc((size_t)text->length + 1);
   if (copy == NULL) out_of_memory();
   memcpy(copy, text->bytes, (size_t)text->length);
@@ -13,7 +13,7 @@ static char *copy_of(const Text *text) {
   return copy;
 }
 
-static bool is_utf8(const unsigned char *b, int32_t length) {
+bool is_utf8(const unsigned char *b, int32_t length) {
   int32_t i = 0;
   while (i < length) {
     // Most texts have long parts of plain characters, whose highest bit is 0.

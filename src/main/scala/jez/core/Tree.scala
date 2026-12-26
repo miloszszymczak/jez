@@ -15,7 +15,9 @@ final case class Program(
     /** In the order in which they get their values, before `entry` starts. */
     globals: List[Global] = Nil,
     /** The function that runs a task, which C calls. It takes over its only argument. */
-    taskRunner: Option[String] = None
+    taskRunner: Option[String] = None,
+    /** More files in C that it needs, for `Clang.link`. */
+    parts: Map[String, Array[Byte]] = Map.empty
 ):
 
   private val layoutsByName = layouts.map(l => l.name -> l).toMap

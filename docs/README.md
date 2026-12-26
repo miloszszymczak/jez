@@ -29,4 +29,4 @@ Links between pages start with `/jez/`, as in `/jez/language/basics/`, because G
 
 When a new part of jez makes a "Doesn't run yet" sample work, the check fails. Remove the title, add the output, and update `start/status.md`.
 
-Samples with the address `postgres://me:secret@localhost/shop` run with a PostgreSQL in Docker. Without Docker, they are skipped.
+Samples can import the packages in `packages`, as if the project had them as dependencies. Samples with the address `postgres://me:secret@localhost/shop` run with a PostgreSQL in Docker. Without Docker, they are skipped.

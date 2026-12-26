@@ -38,7 +38,7 @@ final class Library private (core: LibraryFile):
   private val stops = mutable.Map.empty[Set[List[String]], Stops]
 
   private[typed] def filesIn(path: List[String]): List[LibraryFile] = Library.synchronized {
-    if Library.packageFiles.contains(path) && !packages.contains(path) then load(path)
+    if !packages.contains(path) && Library.hasPackage(path) then load(path)
     packages.get(path).toList.flatMap(_.files)
   }
 
@@ -50,13 +50,17 @@ final class Library private (core: LibraryFile):
     while waiting.nonEmpty do
       val next = waiting.dequeue()
       if !parsed.contains(next) && !packages.contains(next) then
-        parsed(next) = Library.packageFiles(next).map(Library.parse(_, next))
-        waiting ++= importsOf(parsed(next))
+        parsed(next) = Library.sourcesOf(next)
+        val imports = importsOf(parsed(next))
+        for one <- imports if !Library.hasPackage(one) do throw BrokenPackage(s"'${next.mkString(".")}' imports '${one.mkString(".")}', which isn't a package of the library")
+        waiting ++= imports
     // The compiled program tells definitions apart by their package, also private ones.
     for (path, files) <- parsed do
       val names = files.flatMap(_.tree.definitions.keys)
       val twice = names.diff(names.distinct)
-      if twice.nonEmpty then throw IllegalStateException(s"two files of '${path.mkString(".")}' define ${twice.mkString(", ")}")
+      if twice.nonEmpty then
+        val message = s"two files of '${path.mkString(".")}' define ${twice.mkString(", ")}"
+        throw (if Library.nativesIn(List(path)).isEmpty then IllegalStateException(message) else BrokenPackage(message))
     val checked = Typer.library(parsed.values.flatten.toList, core :: packages.values.flatMap(_.files).toList, Library.fail).groupBy(_.path)
     for (path, files) <- parsed do packages(path) = Library.Package(checked(path), importsOf(files))
 
@@ -69,8 +73,12 @@ final class Library private (core: LibraryFile):
   }
 
   /** Checks all code of the library, for the tests. */
-  def checkAll(): Unit =
-    val files = core :: Library.packageFiles.keys.toList.flatMap(filesIn)
+  def checkAll(): Unit = check(core :: Library.packageFiles.keys.toList.flatMap(filesIn))
+
+  /** Checks all code of a package. */
+  def checkAll(path: List[String]): Unit = check(filesIn(path))
+
+  private def check(files: List[LibraryFile]): Unit =
     for file <- files; signature <- file.signatures do signature.body: Unit
 
 /** Finds the functions and methods of the library that can stop the program.
@@ -164,18 +172,42 @@ object Library:
       path.split('.').toList -> file
     }.groupMap(_._1)(_._2)
 
+  /** The native packages that programs have used so far. */
+  private val natives = mutable.LinkedHashMap.empty[List[String], NativePackage]
+
+  /** Makes a native package a part of the library, and returns its path. Each version of its files has a path of its own. */
+  def add(one: NativePackage): List[String] = synchronized {
+    natives.collectFirst { case (path, known) if known == one => path }.getOrElse {
+      val path = List("jez", s"${one.name}${jez.Dependencies.mark}${natives.size + 1}")
+      natives(path) = one
+      path
+    }
+  }
+
+  /** The native packages among some imports. */
+  def nativesIn(imported: List[List[String]]): List[NativePackage] = synchronized(imported.distinct.flatMap(natives.get))
+
+  private def hasPackage(path: List[String]): Boolean = natives.contains(path) || packageFiles.contains(path)
+
+  private def sourcesOf(path: List[String]): List[ProgramFile] = natives.get(path) match
+    case Some(one) => one.sources.map((name, text) => parse(name, text, path))
+    case None      => packageFiles(path).map(file => parse(file, textOf(file), path))
+
   /** The files that have been read. */
   private val sources = mutable.ListBuffer.empty[Source]
 
-  private def parse(file: String, path: List[String]): ProgramFile =
-    val text = textOf(file)
+  private def parse(file: String, text: String, path: List[String]): ProgramFile =
     val source = Source(file, text, sources.lastOption.fold(0)(_.next))
     sources += source
     Parser.parse(text, source.start).fold(error => fail(List(error)), ProgramFile(_, path.mkString("."), path))
 
-  /** An error in the library is one of the compiler. */
+  /** An error in the library is one of the compiler, except in a native package. */
   private def fail(errors: List[SourceError]): Nothing =
-    throw IllegalStateException(errors.map(Sources(sources.toList).render).mkString("\n\n"))
+    val all = Sources(sources.toList)
+    val message = errors.map(all.render).mkString("\n\n")
+    val own = natives.values.flatMap(_.sources.map(_._1)).toSet
+    if errors.exists(error => sources.findLast(_.start <= error.span.start).exists(source => own(source.name))) then throw BrokenPackage(message)
+    else throw IllegalStateException(message)
 
   /** Where the definitions of the library are. */
   private[jez] val notes: Notes = Notes(onlyDefinitions = true)
@@ -188,4 +220,4 @@ object Library:
 
   private def textOf(file: String): String = String(Using.resource(getClass.getResourceAsStream(s"/jez/$file"))(_.readAllBytes()), UTF_8)
 
-  lazy val standard: Library = synchronized(Library(Typer.library(List(parse("library.jez", Nil)), Nil, fail).head))
+  lazy val standard: Library = synchronized(Library(Typer.library(List(parse("library.jez", textOf("library.jez"), Nil)), Nil, fail).head))

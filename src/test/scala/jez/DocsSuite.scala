@@ -93,7 +93,7 @@ class DocsSuite extends Databases:
       case _                     => ()
     if errorsOf(source).isEmpty then fail(s"this sample compiles now, so remove '$planned' and show its output")
 
-  private def errorsOf(source: String, packages: Packages = Packages.none): Option[String] =
+  private def errorsOf(source: String, packages: Packages = NativePackages.all): Option[String] =
     val executable = Files.createTempFile("jez-docs", "")
     try Compiler().compile("test.jez", source, BuildMode.Development, executable, packages).left.toOption
     finally Files.deleteIfExists(executable): Unit
@@ -130,5 +130,6 @@ object DocsSuite:
     private def folderOf(name: String) = name.split('/').init.toList
     def files(path: List[String]): List[(String, String)] = all.map(file => file.title.get -> file.code).filter((name, _) => folderOf(name) == path)
     override def folders: List[List[String]] = all.map(file => folderOf(file.title.get)).distinct
+    override def pathFor(from: List[String], path: List[String]): List[String] = NativePackages.all.pathFor(from, path)
 
   private def definesMain(code: String): Boolean = code.linesIterator.exists(_.startsWith("fn main("))

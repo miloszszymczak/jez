@@ -6,67 +6,14 @@
 #else
 #include <malloc.h>
 #endif
-#include <math.h>
-#include <pthread.h>
-#include <sched.h>
-#include <stdatomic.h>
-#include <stdbool.h>
-#include <stdint.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <time.h>
-#include <unistd.h>
 
-// What each thread has for itself. The compiler's code uses the fields up to
-// `freed`, so `Emitter.scala` has to know their order. The others are explained
-// below, where they are used.
-//
-// The gaps make programs up to 80% faster. Without them, clang reads two of the
-// fields at once, and the processor waits if one of them was only just written.
-typedef struct {
-  void *free_lists[17];
-  void **dead_start, *gap_1, **dead_top, *gap_2, **dead_end;
-  int32_t freed[17];  // how many objects came into each list since `jez_set_aside`
-  char *chunk;  // where the next block starts
-  size_t chunk_left;
-  char *block[17];  // what is left of a new block for each size class
-  size_t block_left[17];
-  void *returned[17];
-  void *set_aside[17];
-  int32_t returned_count[17];
-  bool is_capturing;
-  char *captured;
-  size_t captured_start, captured_length, captured_capacity;
-  char *read_bytes;
-  size_t read_size;
-  char *line_bytes;
-  size_t line_capacity, line_length;
-  struct Worker *worker;  // in `futures.c`
-  int32_t locks;          // how many `Shared`s it uses at the moment
-  char *net_bytes;        // in `net.c`, as the next one
-  uint32_t net_events;
-} Own;
-
-// Only a program with JEZ_THREADS has several threads. On Macs, a variable of a
-// thread costs a call each time, because the system creates it when it is needed.
-// JEZ_OWN_SLOT reads the thread's address of its data directly instead, as Go does.
 #ifndef JEZ_THREADS
 Own jez_own;
-#define own (&jez_own)
 #elif !defined JEZ_OWN_SLOT
 _Thread_local Own jez_own;
-#define own (&jez_own)
 #else
 static pthread_key_t own_key;
 int64_t jez_own_offset;
-
-static inline Own *own_data(void) {
-  uintptr_t slots;
-  __asm__("mrs %0, TPIDRRO_EL0" : "=r"(slots));
-  return *(Own **)((slots & ~(uintptr_t)7) + (uintptr_t)jez_own_offset);
-}
-#define own own_data()
 
 // Runs before everything else that uses this file.
 __attribute__((constructor(101))) static void prepare_first_thread(void) {
@@ -77,14 +24,12 @@ __attribute__((constructor(101))) static void prepare_first_thread(void) {
 }
 #endif
 
-static void out_of_memory(void);
-
 // Where the functions below write to: the standard output, or the text that is
 // being put together between `jez_begin_text` and `jez_end_text`. A value can
 // put together texts while it is written into another one, so `captured` can hold
 // several unfinished texts, each after the start of the one around it.
 
-static void put(const char *text, size_t length) {
+void put(const char *text, size_t length) {
   Own *mine = own;
   if (!mine->is_capturing) {
     fwrite(text, 1, length, stdout);
@@ -99,9 +44,9 @@ static void put(const char *text, size_t length) {
   mine->captured_length += length;
 }
 
-static void put_text(const char *text) { put(text, strlen(text)); }
+void put_text(const char *text) { put(text, strlen(text)); }
 
-static void put_char(char c) { put(&c, 1); }
+void put_char(char c) { put(&c, 1); }
 
 void jez_write_text(const char *text, int64_t length) { put(text, (size_t)length); }
 
@@ -240,7 +185,7 @@ _Noreturn void jez_stop_at_index(const char *message, int64_t length, int32_t in
   exit(1);
 }
 
-static void out_of_memory(void) { jez_stop("out of memory", 13); }
+void out_of_memory(void) { jez_stop("out of memory", 13); }
 
 // Memory for objects that are too large for a size class, and for all objects
 // in a program that is compiled with JEZ_CHECK_MEMORY. Such a program never
@@ -568,14 +513,6 @@ void jez_release_sized(void *data, int64_t size) {
 #define ONE_REFERENCE 1
 #endif
 
-// How arrays and texts start. The compiler's code relies on this.
-typedef struct {
-  int32_t references;
-  int32_t number;  // tells the compiler's code what this is, and is 0 for a text
-  int32_t length;  // of a text, in bytes
-  int32_t capacity;
-} Array;
-
 void *jez_new_array(int64_t capacity, int64_t element_size, int32_t number, int32_t length) {
   Array *array = new_sized((int64_t)sizeof(Array) + capacity * element_size);
   *array = (Array){ONE_REFERENCE, number, length, (int32_t)capacity};
@@ -604,21 +541,13 @@ void *jez_grow_array(Array *array, int64_t element_size) {
 
 // Texts
 
-typedef struct {
-  int32_t references;
-  int32_t number;
-  int32_t length;  // in bytes
-  int32_t characters;
-  char bytes[];
-} Text;
-
 #ifdef JEZ_THREADS
 bool jez_drop_shared(void *data);  // in the compiler's code. Returns whether it was the last reference.
 #endif
 
 static int64_t text_size(int64_t length) { return (int64_t)sizeof(Text) + length; }
 
-static Text *new_text(int64_t length, int64_t characters) {
+Text *new_text(int64_t length, int64_t characters) {
   if (length > INT32_MAX) jez_stop("a string can't have more than 2147483647 bytes", 46);
   Text *text = new_sized(text_size(length));
   text->references = ONE_REFERENCE;
@@ -672,13 +601,6 @@ void jez_begin_text(void) {
   mine->is_capturing = true;
   put((const char *)&around, sizeof around);
   mine->captured_start = mine->captured_length;
-}
-
-// Goes back to the text around the one that is finished.
-static inline void leave_text(Own *mine) {
-  mine->captured_length = mine->captured_start - sizeof mine->captured_start;
-  memcpy(&mine->captured_start, mine->captured + mine->captured_length, sizeof mine->captured_start);
-  mine->is_capturing = mine->captured_start > 0;
 }
 
 Text *jez_end_text(void) {
@@ -854,7 +776,7 @@ Text *jez_text_join_character(Text *a, int32_t c) {
 }
 
 
-static Text *text_of(const char *bytes, int64_t length) {
+Text *text_of(const char *bytes, int64_t length) {
   Text *text = new_text(length, count_characters(bytes, (size_t)length));
   if (length > 0) memcpy(text->bytes, bytes, (size_t)length);
   return text;
@@ -869,6 +791,8 @@ __attribute__((constructor)) static void choose_seed(void) {
 
 // Equal texts have the same hash.
 int32_t jez_text_hash(const Text *text) { return (int32_t)hash_bytes(text->bytes, (uint64_t)text->length, hash_seed); }
+
+uint64_t hash_of(const char *bytes, uint64_t length) { return hash_bytes(bytes, length, hash_seed); }
 
 // The same in each run and on every system.
 int64_t jez_text_long_hash(const Text *text) { return (int64_t)hash_bytes(text->bytes, (uint64_t)text->length, 0); }
@@ -1028,14 +952,6 @@ Text *jez_text_replace(const Text *text, const Text *old, const Text *by) {
 }
 
 static bool is_digit(char c) { return c >= '0' && c <= '9'; }
-
-// Reads a whole number that takes up the whole text. Returns false if there is none, or if it is too large.
-// The largest distance from 0 that fits in this many bits. A number of bits
-// below 0 stands for a type without a sign, such as -8 for Byte.
-static inline uint64_t largest_whole(int32_t bits, bool is_negative) {
-  if (bits < 0) return is_negative ? 0 : UINT64_MAX >> (64 + bits);
-  return (UINT64_C(1) << (bits - 1)) - !is_negative;
-}
 
 static bool read_whole(const char *bytes, int32_t length, int32_t bits, int64_t *result) {
   int32_t position = length > 0 && (bytes[0] == '-' || bytes[0] == '+');

@@ -1,0 +1,219 @@
+# Version 1 of the native interface. `NativePackageSuite` compares it with the library.
+compiler: _canShare
+compiler: _columns
+compiler: _create
+compiler: _get
+compiler: _isSafe
+compiler: _native
+compiler: _push
+compiler: _resize
+compiler: _room
+compiler: _schemaAvro
+compiler: _stop
+compiler: _toArray
+compiler: _writeJson
+jez: class _FilePart[T](mt _rows: _Gathered[T], mt _done: Array[_Gathered[T]], mt _lines: Long, mt _error: String, mt _next: _FileGroup+)
+jez: class _Gathered[T](mt _columns: _Columns[T], mt _size: Int, mt _capacity: Int)
+jez: class _Waiter
+jez: fn _allRows[T](read: (Array[_Gathered[T]] => Bool) => String): Result[Dataset[T], Error]
+jez: fn _at(index: Int): Int
+jez: fn _begin(work: => Unit): Future[Unit]
+jez: fn _bytes_copy(from: Array[Byte], start: Int, end: Int, to: Array[Byte], at: Int): Unit
+jez: fn _bytes_from_text(text: String, to: Array[Byte]): Unit
+jez: fn _create[T](size: Int): Channel[T]
+jez: fn _create[T](value: => T): Shared[T]
+jez: fn _create[T](work: => T): Future[T]
+jez: fn _fileGroup(path: String, state: Array[Long], before: _FileGroup, isFirst: Bool, split: (Array[Byte], Int, Bool, Array[Int]) => Int): _FileGroup
+jez: fn _file_bytes(to: Array[Byte]): Unit
+jez: fn _file_open(path: String, inParts: Bool, state: Array[Long]): String
+jez: fn _finished[K, A, R](groups: _Table[K, A], finish: (K, A) => R): _Gathered[(K, R)]
+jez: fn _fullBytes(size: Int): Array[Byte]
+jez: fn _future_finish(state: Array[Long]): Unit
+jez: fn _future_wait(state: Array[Long], seconds: Long, nanoseconds: Int): Int
+jez: fn _inChunks[T](test: String, read: (Array[_Gathered[T]] => Bool) => String): Result[ChunkedDataset[T], Error]
+jez: fn _is_alone(state: Array[Long]): Bool
+jez: fn _is_alone_at(all: Array[Array[Long]], index: Int): Bool
+jez: fn _newSignal(): Array[Long]
+jez: fn _newTable[K, V](size: Int): _Table[K, V]
+jez: fn _next: T
+jez: fn _number: Int
+jez: fn _only[T](value: T): Array[T]
+jez: fn _readFiles[T](path: String, inChunks: Bool, isTest: Bool, isSafe: Bool, split: (Array[Byte], Int, Bool, Array[Int]) => Int, start: (String, _FileGroup) => _FileStart, read: (_FileGroup, Int, Int, _FileStart, _FilePart[T]) => Unit, next: Array[_Gathered[T]] => Bool): String
+jez: fn _text: String
+jez: fn _text_bytes(text: String): Int
+jez: fn _toArray: Array[T]
+jez: fn _wake(): Unit
+jez: fn _within(index: Int, size: Int, step: Int): Int
+jez: fn _write(name: String): Unit
+jez: fn _writeRows[T](path: String, rows: ChunkedDataset[T], first: String, isSafe: Bool, text: _Batch[T] => String, pack: (Array[String] => String)+ = None): Result[Unit, Error]
+jez: mt _signal: Array[Long]+
+jez: mt _size: Int
+jez: record _Columns[T]()
+jez: record _FileGroup(_bytes: Array[Byte], _start: Int, _ends: Array[Int], _rest: Int, _problem: String)
+jez: record _FileStart(_from: Int, _lines: Long, _width: Int, _places: Array[Int], _problem: String, _note: String = "")
+jez.io: fn _written(problem: String): Result[Unit, Error]
+jez.io: private fn _file_bytes(to: Array[Byte]): Unit
+jez.json: enum _Extra { case Nothing } { case Special } { case Lenient }
+jez.json: fn _json_done(): String
+jez.json: fn _json_failed(r: Array[Byte]): Bool
+jez.json: fn _json_keep_bytes(bytes: Array[Byte]): Unit
+jez.json: fn _json_keep_input(text: String): Unit
+jez.json: fn _json_path(r: Array[Byte]): String
+jez.json: fn _json_put_raw(text: String): Unit
+jez.json: fn _json_reason(r: Array[Byte]): String
+jez.json: fn _json_size(): Int
+jez.json: fn _json_start_special(): Unit
+jez.json: fn _readAll[T](text: String, how: _Reading, errorOf: Array[Byte] => JsonError = _jsonError): Result[T, JsonError]
+jez.json: fn _write(name: String): Unit
+jez.json: record _Reading(depth: Int, strict: Bool = false, lastWins: Bool = false, extra: _Extra = _Extra.Nothing)
+jez.net: fn _begin(): Bool
+jez.net: fn _close(): Unit
+jez.net: fn _netError(code: Int): NetError
+jez.net: fn _net_certificate_hash(id: Long, to: Array[Byte]): Int
+jez.net: fn _net_read_into(id: Long, to: Array[Byte], from: Int): Int
+jez.net: fn _net_write(id: Long, bytes: Array[Byte], from: Int): Int
+jez.net: fn _write(name: String): Unit
+jez.net: fn _written(size: Int, send: Int => Int): Result[Unit, NetError]
+jez.sql: enum _Value { case Empty } { case Whole(value: Long) } { case Real(value: Double) } { case Flag(value: Bool) } { case Words(text: String) } { case Raw(bytes: Bytes) } { case Literal(kind: Int, text: String) } { case Many(items: Array[_Value]) }
+jez.sql: fn _begin(level: Int, readOnly: Bool): Result[_Driver, SqlError]
+jez.sql: fn _close(): Unit
+jez.sql: fn _commit(): Result[Unit, SqlError]
+jez.sql: fn _cursor(query: Sql, fields: String, count: Int): Result[_Cursor, SqlError]
+jez.sql: fn _finished(): Array[Byte]
+jez.sql: fn _kind: Int
+jez.sql: fn _listen(channels: Vector[String]): Result[_Notices, SqlError]
+jez.sql: fn _next(): Result[Notice, SqlError]
+jez.sql: fn _next(): Result[_Rows+, SqlError]
+jez.sql: fn _pg_end(place: Int): Unit
+jez.sql: fn _pg_message(kind: Int): Int
+jez.sql: fn _pg_place(): Int
+jez.sql: fn _pg_put_byte(value: Int): Unit
+jez.sql: fn _pg_put_text(text: String): Unit
+jez.sql: fn _pg_start(): Unit
+jez.sql: fn _pg_type_name(kind: Int): String
+jez.sql: fn _putItems(items: Array[_Value]): Unit
+jez.sql: fn _run(query: Sql): Result[Long, SqlError]
+jez.sql: fn _script(text: String): Result[Unit, SqlError]
+jez.sql: fn _sql_shown(text: String): String
+jez.sql: fn _undo(): Unit
+jez.sql: fn _withSession(work: Database => Result[Bool, Error]): Result[Bool, Error]
+jez.sql: fn _within(limit: Duration): _Driver
+jez.sql: fn _write(name: String): Unit
+jez.sql: record _Choice(columns: Array[Int], types: Array[Int], names: Array[String], formats: Array[Int])
+jez.sql: record _Rows(pieces: Array[_SqlPiece], choice: _Choice)
+jez.sql: record _SqlPiece(bytes: Array[Byte], start: Int, end: Int)
+jez.sql: trait _Cursor
+jez.sql: trait _Driver
+jez.sql: trait _Notices
+jez.time: fn _create(hour: Int, minute: Int, second: Int = 0, nanosecond: Int = 0): Time
+jez.time: fn _create(name: String): Zone
+jez.time: fn _create(year: Int, month: Int, day: Int): Date
+jez.time: fn _seconds: Int
+jez.time: fn _write(name: String): Unit
+jez.time: private mt _start
+
+jez.h: typedef struct { void *free_lists[17]; void **dead_start, *gap_1, **dead_top, *gap_2, **dead_end; int32_t freed[17]; char *chunk; size_t chunk_left; char *block[17]; size_t block_left[17]; void *returned[17]; void *set_aside[17]; int32_t returned_count[17]; bool is_capturing; char *captured; size_t captured_start, captured_length, captured_capacity; char *read_bytes; size_t read_size; char *line_bytes; size_t line_capacity, line_length; struct Worker *worker; int32_t locks; char *net_bytes; uint32_t net_events; } Own;
+jez.h: typedef struct { int32_t references; int32_t number; int32_t length; int32_t capacity; } Array;
+jez.h: typedef struct { int32_t references; int32_t number; int32_t length; int32_t characters; char bytes[]; } Text;
+jez.h: enum { EXACT_DIGITS = 38, WIDE_WORDS = 8 };
+jez.h: typedef struct { uint32_t words[WIDE_WORDS]; } Wide;
+jez.h: typedef struct { int64_t high, low; int32_t scale; } ExactResult;
+jez.h: #define JEZ_H
+jez.h: #define JEZ_NATIVE 1
+jez.h: extern Own jez_own;
+jez.h: #define own (&jez_own)
+jez.h: extern _Thread_local Own jez_own;
+jez.h: #define own (&jez_own)
+jez.h: extern int64_t jez_own_offset;
+jez.h: static inline Own *own_data(void)
+jez.h: #define own own_data()
+jez.h: #define BYTES(array) ((unsigned char *)((array) + 1))
+jez.h: _Noreturn void jez_stop(const char *message, int64_t length);
+jez.h: void out_of_memory(void);
+jez.h: void put(const char *text, size_t length);
+jez.h: void put_text(const char *text);
+jez.h: void put_char(char c);
+jez.h: void jez_write_int64(int64_t value);
+jez.h: void jez_write_float64(double value);
+jez.h: void jez_write_float32(float value);
+jez.h: void jez_begin_text(void);
+jez.h: Text *jez_end_text(void);
+jez.h: static inline void leave_text(Own *mine)
+jez.h: Text *new_text(int64_t length, int64_t characters);
+jez.h: Text *text_of(const char *bytes, int64_t length);
+jez.h: Text *readable_text(const char *bytes, size_t length);
+jez.h: bool is_utf8(const unsigned char *b, int32_t length);
+jez.h: char *copy_of(const Text *text);
+jez.h: int hex_digit(char c);
+jez.h: int base64_digit(char c);
+jez.h: uint64_t hash_of(const char *bytes, uint64_t length);
+jez.h: void jez_socket_random(Array *result, int32_t count);
+jez.h: float text_to_single(const char *bytes, int32_t length);
+jez.h: typedef unsigned __int128 Exact;
+jez.h: extern _Thread_local ExactResult exact_result;
+jez.h: Exact exact_power(int32_t exponent);
+jez.h: Exact exact_size(int64_t high, int64_t low);
+jez.h: bool exact_give(bool is_negative, Exact size, int32_t scale);
+jez.h: int32_t exact_digits(Exact value);
+jez.h: int32_t exact_read(const char *at, int64_t length);
+jez.h: int wide_size(const Wide *value);
+jez-json.h: typedef struct { unsigned char *bytes; size_t length, capacity; } ByteBuffer;
+jez-json.h: typedef enum { JSON_OK, JSON_EXPECTED, JSON_END, JSON_BOM, JSON_DEPTH, JSON_CONTROL, JSON_LINE_BREAK, JSON_ESCAPE, JSON_HEX, JSON_SURROGATE, JSON_ZERO, JSON_BITS, JSON_RANGE, JSON_CUSTOM, JSON_DUPLICATE, JSON_UNKNOWN, JSON_MISSING } JsonProblem;
+jez-json.h: typedef enum { JSON_OBJECT, JSON_LIST, JSON_VALUE, JSON_MORE_ITEMS, JSON_MORE_FIELDS, JSON_COLON, JSON_KEY, JSON_TEXT, JSON_NULL, JSON_TRUE, JSON_FALSE, JSON_BOOLEAN, JSON_NUMBER, JSON_DIGIT, JSON_FRACTION, JSON_EXPONENT, JSON_WHOLE, JSON_FINISHED } JsonExpected;
+jez-json.h: typedef struct { const char *start, *at, *end, *last, *place, *number_start, *number_end; int64_t whole; double decimal; int32_t depth, limit, detail, key_hash; bool fresh, strict, last_wins; bool special; bool lenient; JsonProblem problem; JsonExpected expected; int32_t reason_length; char reason[512]; } JsonReader;
+jez-json.h: typedef struct { const char *bytes; int32_t length; char *allocated; char small[256]; } JsonText;
+jez-json.h: typedef struct { uint64_t digits; int64_t exponent; int32_t count; bool negative, whole; } JsonNumber;
+jez-json.h: typedef struct { const char *key; int32_t index; char closing; bool selected; } JsonStep;
+jez-json.h: typedef struct { JsonStep *steps; size_t depth, room; JsonStep small[128]; } JsonWalk;
+jez-json.h: #define JEZ_JSON_H
+jez-json.h: void byte_room(ByteBuffer *out, size_t more);
+jez-json.h: void byte_add(ByteBuffer *out, const void *bytes, size_t length);
+jez-json.h: bool inflate(const unsigned char *bytes, size_t length, ByteBuffer *out, size_t limit, size_t *used);
+jez-json.h: void deflate(const unsigned char *bytes, size_t size, ByteBuffer *out);
+jez-json.h: uint32_t crc32_of(const unsigned char *bytes, size_t length);
+jez-json.h: static inline void byte_repeat(ByteBuffer *out, size_t distance, size_t length)
+jez-json.h: static inline int deflate_same(const unsigned char *a, const unsigned char *b, int limit)
+jez-json.h: void json_problem(JsonReader *r, JsonProblem problem, const char *place);
+jez-json.h: bool json_expected(JsonReader *r, JsonExpected expected, const char *at);
+jez-json.h: bool json_begin(JsonReader *r, int opening);
+jez-json.h: bool json_read_escaped(JsonReader *r, JsonText *text, const char *start, const char *at);
+jez-json.h: bool json_boolean(JsonReader *r);
+jez-json.h: bool json_special_number(JsonReader *r, double *value);
+jez-json.h: bool json_read_number(JsonReader *r, JsonNumber *number);
+jez-json.h: double json_as_decimal(const JsonReader *r, JsonNumber number);
+jez-json.h: void json_walk(JsonReader *r, JsonWalk *walk, const char *stop);
+jez-json.h: void json_drop_text(Text *text);
+jez-json.h: static inline JsonReader *json_reader(Array *reader)
+jez-json.h: static inline void json_open(JsonReader *r, const char *start, const char *end, int32_t depth, bool strict, bool last_wins)
+jez-json.h: static inline bool json_space_byte(char c)
+jez-json.h: static inline uint64_t json_mask(uint8x16_t matches)
+jez-json.h: static inline const char *json_spaces(const char *at, const char *end)
+jez-json.h: static inline const char *json_special(const char *at, const char *end)
+jez-json.h: static inline unsigned char json_byte(const JsonReader *r)
+jez-json.h: static inline bool json_next(JsonReader *r, char closing)
+jez-json.h: static inline bool json_colon(JsonReader *r)
+jez-json.h: static inline bool json_read_text(JsonReader *r, JsonText *text, JsonExpected expected)
+jez-json.h: static inline bool json_literal(JsonReader *r, const char *word, size_t length, JsonExpected expected)
+jez-json.h: static inline bool json_digit(char c)
+jez-json.h: static inline uint64_t largest_whole(int32_t bits, bool is_negative)
+jez-json.h: static inline bool json_fits(JsonNumber number, int32_t bits)
+jez-json.h: static inline int64_t json_signed(JsonNumber number)
+jez-json.h: static inline void json_walk_start(JsonWalk *walk)
+jez-json.h: static inline void json_walk_end(JsonWalk *walk)
+jez-json.h: static inline void json_put_quoted(const char *at, const char *end)
+jez-sql.h: enum { PG_BOOL = 16, PG_BYTEA = 17, PG_CHAR = 18, PG_NAME = 19, PG_INT8 = 20, PG_INT2 = 21, PG_INT4 = 23, PG_TEXT = 25, PG_OID = 26, PG_JSON = 114, PG_XML = 142, PG_FLOAT4 = 700, PG_FLOAT8 = 701, PG_BPCHAR = 1042, PG_VARCHAR = 1043, PG_DATE = 1082, PG_TIME = 1083, PG_TIMESTAMP = 1114, PG_INSTANT = 1184, PG_INTERVAL = 1186, PG_NUMERIC = 1700, PG_UUID = 2950, PG_JSONB = 3802, PG_FIRST_OWN = 16384 };
+jez-sql.h: typedef struct { uint32_t state[8]; uint64_t length; unsigned char block[64]; } Sha256;
+jez-sql.h: #define JEZ_SQL_H
+jez-sql.h: static inline uint16_t pg_get16(const unsigned char *from)
+jez-sql.h: static inline uint32_t pg_get32(const unsigned char *from)
+jez-sql.h: static inline uint64_t pg_get64(const unsigned char *from)
+jez-sql.h: static inline void pg_put16(int32_t value)
+jez-sql.h: static inline void pg_put32(int32_t value)
+jez-sql.h: static inline void pg_put64(int64_t value)
+jez-sql.h: static inline void pg_fill32(size_t at, int32_t value)
+jez-sql.h: int32_t jez_pg_place(void);
+jez-sql.h: void pg_put_query(const Text *text);
+jez-sql.h: int32_t jez_pg_element(int32_t type);
+jez-sql.h: void sha256_start(Sha256 *h);
+jez-sql.h: void sha256_add(Sha256 *h, const void *data, size_t size);
+jez-sql.h: void sha256_end(Sha256 *h, unsigned char *result);

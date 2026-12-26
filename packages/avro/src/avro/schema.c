@@ -447,7 +447,7 @@ static struct {
 
 // Has to be given back with `avro_done`.
 static AvroSchema *avro_schema(const char *text, int32_t length) {
-  uint64_t hash = hash_bytes(text, (uint64_t)length, hash_seed);
+  uint64_t hash = hash_of(text, (uint64_t)length);
   uint32_t place = (uint32_t)hash % (AVRO_KEPT * 2);
   AvroSchema *found = NULL;
   pthread_rwlock_rdlock(&avro_cache.lock);

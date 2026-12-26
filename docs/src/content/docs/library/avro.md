@@ -3,10 +3,18 @@ title: Avro
 description: Schemas from records, files that Java and other programs read, changed schemas, and single messages.
 ---
 
-`jez.avro` reads and writes Apache Avro, a compact format that always goes with a schema. The compiler makes the schema from a type, so there is nothing to generate and nothing to keep in step. All types that work with [JSON](/jez/library/json/) work here too, with the same annotations, apart from the few cases [below](#types).
+The package `avro` reads and writes Apache Avro, a compact format that always goes with a schema. The compiler makes the schema from a type, so there is nothing to generate and nothing to keep in step. All types that work with [JSON](/jez/library/json/) work here too, with the same annotations, apart from the few cases [below](#types).
+
+It is a [package of its own](/jez/start/packages/#native-packages), which doesn't come with the compiler. It isn't in the index yet. Until then, take it from the folder `packages/avro` of [jez's repository](https://github.com/jez-lang/jez):
+
+```hocon
+dependencies {
+  avro { folder = "../jez/packages/avro" }
+}
+```
 
 ```jez
-import jez.avro.*
+import avro.*
 import jez.time.Date
 
 record Sale(product: String, @decimal(10, 2) price: Decimal, day: Date, note: String+ = None)
@@ -58,7 +66,7 @@ A file has the schema that it was written with. If the type has changed since th
 - An `Int` can become a `Long`, a `Float` or a `Double`, and a `T` can become a `T+`.
 
 ```jez
-import jez.avro.*
+import avro.*
 
 record OldUser(id: Int, name: String, age: Int)
 record User(id: Long, @alias("name") nick: String, language: String = "en")
@@ -88,7 +96,7 @@ false
 `value.toAvroMessage` puts a fingerprint of the schema in front, 10 bytes in all. With `Avro.readMessage[T](bytes, schemas)`, a program can then read messages from different versions:
 
 ```jez
-import jez.avro.*
+import avro.*
 
 record OldUser(id: Int, name: String)
 record User(id: Long, name: String, language: String = "en")
@@ -152,7 +160,7 @@ The compiler checks the last three rules, and names the field.
 With `schema = Some(…)`, `writeAvro` takes a schema that isn't the one of the rows, for example one that another team has decided on. A row that doesn't fit makes the result an `Err`.
 
 ```jez
-import jez.avro.*
+import avro.*
 import jez.json.Json
 
 fn run(): Result[Unit, Error] = {

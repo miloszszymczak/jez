@@ -101,9 +101,10 @@ object Clang:
   /** Variables that change what clang does. */
   private val variables = List("SDKROOT", "DEVELOPER_DIR", "MACOSX_DEPLOYMENT_TARGET", "CPATH", "C_INCLUDE_PATH", "CCC_OVERRIDE_OPTIONS")
 
-  /** The part of every program that is written in C, as one file. */
+  /** The part of every program that is written in C, as one file. The headers are the ones that native packages include. */
   private lazy val runtime: Array[Byte] =
-    List("characters.c", "rapidhash.c", "decimals.c", "runtime.c", "exact.c", "futures.c", "io.c", "bytes.c", "json.c", "json/tools.c", "deflate.c", "avro/codecs.c", "avro/schema.c", "avro/read.c", "avro/write.c", "avro/avro.c", "yaml/parser.c", "yaml/convert.c", "yaml/write.c", "yaml/yaml.c", "hocon/parser.c", "hocon/resolver.c", "hocon/write.c", "hocon/hocon.c", "input.c", "csv.c", "math.c", "random.c", "time/clock.c", "tls.c", "net.c", "http/messages.c", "http/two.c", "http/sockets.c", "sql/postgres.c").map(read).reduce(_ ++ _)
+    val headers = List("jez.h", "jez-json.h", "jez-sql.h").map(name => String(read(s"native/$name"), UTF_8).replaceAll("#include \"jez[a-z-]*\\.h\"\n", "").getBytes(UTF_8))
+    (headers ++ List("characters.c", "rapidhash.c", "decimals.c", "runtime.c", "exact.c", "futures.c", "io.c", "bytes.c", "json.c", "json/tools.c", "deflate.c", "yaml/parser.c", "yaml/convert.c", "yaml/write.c", "yaml/yaml.c", "hocon/parser.c", "hocon/resolver.c", "hocon/write.c", "hocon/hocon.c", "input.c", "csv.c", "math.c", "random.c", "time/clock.c", "tls.c", "net.c", "http/messages.c", "http/two.c", "http/sockets.c", "sql/rows.c").map(read)).reduce(_ ++ _)
 
   /** C's math library, and on older systems with Linux also how a program loads others while it runs. */
   private val libraries: List[String] = if sys.props("os.name").startsWith("Mac") then List("-lm") else List("-lm", "-ldl")

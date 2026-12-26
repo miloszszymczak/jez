@@ -58,7 +58,7 @@ final class Workspace:
     found.getOrElse(Loader.recover(file.toString, read(file), Packages.around(file, read)))
 
   private def paths(project: Project): List[List[String]] =
-    (Project.files(project.source) ++ Project.files(project.test)).map(_._2).distinct
+    project.files.map(_._2).distinct
 
   def check(file: Path): Analysis = Analysis(load(file))
 
@@ -107,7 +107,10 @@ final class Workspace:
   /** The names that a file can import, by their packages. */
   def exports(file: Path): Map[List[String], List[Notes.Candidate]] =
     val own = projectOf(file).flatMap(parsed(_).toOption) match
-      case Some(project) => Project.files(project.source).map((other, path) => path -> definitions(read(other)))
+      case Some(project) =>
+        val packages = modulesOf(project).toOption.toList.flatMap(_.imported.toList)
+        def in(folder: Path, start: List[String]) = Project.files(folder).map((other, path) => (start ++ path) -> definitions(read(other)))
+        in(project.source, Nil) ++ packages.flatMap((name, folder) => in(folder, List(name)))
       case None          => Nil
     Workspace.library ++ own.groupMap(_._1)(_._2).view.mapValues(_.flatten).toMap
 

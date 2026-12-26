@@ -284,7 +284,7 @@ Dataset(Visit(/shop, List(), Some(ann)))
 
 ## Avro files
 
-`readAvro` and `writeAvro` are for files in [Avro](/jez/library/avro/), which are compressed and have their schema with them.
+`readAvro` and `writeAvro` are for files in [Avro](/jez/library/avro/), which are compressed and have their schema with them. They need the package `avro`, and `import avro.*` in the file.
 
 ## Files that don't fit in memory
 

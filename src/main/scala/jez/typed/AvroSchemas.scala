@@ -8,7 +8,8 @@ import scala.collection.mutable
 private[jez] object AvroSchemas:
   import JsonCode.{elementOf, entryOf, hasOnlyNames, hasOwnText, isCollection, isJson, isOption, quoted}
 
-  val path: List[String] = List("jez", "avro")
+  /** The package with the format. The compiler only knows what it needs of a type. */
+  val packageName: String = "avro"
 
   /** The schema of a type, or of a row with these columns. */
   def of(tpe: Type, columns: List[(String, Type)] = Nil): String =

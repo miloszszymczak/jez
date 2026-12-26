@@ -1,4 +1,3 @@
-jez.avro avro/avro.jez
 jez.collections collections/BiMap.jez
 jez.collections collections/BitSet.jez
 jez.collections collections/Counter.jez
@@ -50,8 +49,6 @@ jez.sketches sketches.jez
 jez.sql sql/migrations.jez
 jez.sql sql/queries.jez
 jez.sql sql/sql.jez
-jez.sql.postgres sql/postgres.jez
-jez.sql.postgres sql/tools.jez
 jez.stream streams.jez
 jez.time time/lengths.jez
 jez.time time/dates.jez

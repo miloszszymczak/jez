@@ -1,0 +1,17 @@
+import avro.*
+
+record User(id: Int, name: String)
+record NewUser(id: Int, name: String, city: String = "none")
+
+@test
+fn valuesGoBackAndForth(): Unit = {
+  given("a user") { vl ann = User(1, "Ann") }
+  then { Avro.read[User](ann.toAvro) == Ok(ann) }
+}
+
+@test
+fn schemasCanChange(): Unit = {
+  given("a user from before") { vl bytes = User(1, "Ann").toAvro }
+  when { vl found = Avro.read[NewUser](bytes, writer = Some(Avro.schemaOf[User])) }
+  then { found == Ok(NewUser(1, "Ann")) }
+}

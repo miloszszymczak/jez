@@ -116,7 +116,7 @@ For a base ending in `/a/b?x=1`, `../c` should resolve to `/c`. Both an empty re
 
 ### SQL transactions
 
-- [x] **Unknown commit outcome** — In [sql/sql.jez](../src/main/resources/jez/sql/sql.jez) and [sql/postgres.jez](../src/main/resources/jez/sql/postgres.jez), distinguish confirmed commit, confirmed rollback and lost acknowledgement. Correct the documentation promising rollback on every error or cancellation. Test a disconnect after COMMIT reaches the server. Require a known retryable outcome or an idempotency strategy for automatic retries.
+- [x] **Unknown commit outcome** — In [sql/sql.jez](../src/main/resources/jez/sql/sql.jez) and [sql/postgres.jez](../packages/postgres/src/postgres.jez), distinguish confirmed commit, confirmed rollback and lost acknowledgement. Correct the documentation promising rollback on every error or cancellation. Test a disconnect after COMMIT reaches the server. Require a known retryable outcome or an idempotency strategy for automatic retries.
 - [x] **Nested options** — Savepoint creation ignores isolation and read-only options. Specify inheritance or reject incompatible requests. Test both.
 - [x] **Lease lifetime** — Check whether an escaped child handle can query after its savepoint ends and whether overlapping sibling scopes can interfere. Test failed savepoint cleanup and a cancelled cursor followed by immediate lease reuse. Dispose of connections with uncertain protocol state.
 
@@ -179,7 +179,8 @@ Relevant research includes [Perceus](https://www.microsoft.com/en-us/research/pu
 ## Design · Packages and dependency injection
 
 - [ ] Pilot extraction with graph algorithms. Preserve convenient imports through a bundled distribution. Verify private library access, dependency declarations and package tests.
-- [ ] Separate HTTP transport and PostgreSQL protocol code from generated bindings. Define a versioned native interface for layouts, ownership and effects. Measure cache invalidation when a single package changes.
+- [ ] Separate HTTP transport from generated bindings. Measure cache invalidation when a single package changes.
+- [x] Separate PostgreSQL protocol code from generated bindings, and define a versioned native interface, see [the plan](packages.md).
 - [ ] Share typed metadata for record and enum fields, defaults, aliases, recursive references, annotations and source locations. Keep format-specific conversions in packages. Extract JSON after defining the shared data model used by the other formats and HTTP.
 
 Before implementing [the services plan](services.md), settle the following questions.
@@ -249,4 +250,4 @@ Not measured, because no program needs it yet: chunked storage for old versions,
 
 ### Packages
 
-`graph.jez` was tried as a package of its own. It uses about 30 private functions of the library, `_get` alone in 76 places. Outside of the library none of them exist, on purpose: they skip the checks that keep programs safe. So `jez.graph` stays with the compiler. The three open boxes need a decision first, whether some packages may use these functions, and how an interface for C gets a version. Nothing that is planned depends on it. The five questions are answered in [the services plan](services.md).
+`graph.jez` was tried as a package of its own. It uses about 30 private functions of the library, `_get` alone in 76 places. Outside of the library none of them exist, on purpose: they skip the checks that keep programs safe. So `jez.graph` stays with the compiler. Later, `postgres` and `avro` became [native packages](packages.md), which may use such functions through an interface with a version. Nothing that is planned depends on the open boxes. The five questions are answered in [the services plan](services.md).

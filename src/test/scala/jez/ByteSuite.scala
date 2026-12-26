@@ -11,7 +11,7 @@ class ByteSuite extends ProgramChecks:
     test(s"error: $name") {
       val executable = Files.createTempFile("jez-test", "")
       val errors =
-        try Compiler().compile("test.jez", source, BuildMode.Development, executable, Packages.none).left.getOrElse("")
+        try Compiler().compile("test.jez", source, BuildMode.Development, executable, NativePackages.all).left.getOrElse("")
         finally Files.deleteIfExists(executable): Unit
       assertEquals(errors.split("\n\n").toList.map(_.linesIterator.nextOption().getOrElse("")), expected.toList)
     }
@@ -138,7 +138,7 @@ class ByteSuite extends ProgramChecks:
     val file = Files.createTempFile("jez-test", ".csv")
     val source = """import jez.json.*
       |import jez.yaml.*
-      |import jez.avro.*
+      |import avro.*
       |record All(a: Byte, b: SByte, c: UShort, d: Short, e: UInt, f: UInt+)
       |record Nested(all: All, m: Map[UInt, Byte], l: List[UShort+])
       |record Part(a: Byte = 0, b: SByte = 0, c: UShort = 0, e: UInt = 0, f: Map[UInt, Byte] = Map(), g: Map[Byte, Int] = Map())

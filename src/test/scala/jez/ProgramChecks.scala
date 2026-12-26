@@ -21,7 +21,7 @@ trait ProgramChecks extends munit.FunSuite:
   private def compiler(mode: BuildMode, options: List[String], without: Set[Pass]): Compiler =
     Compiler(checkMemory = mode == BuildMode.Development, options = options, without = without, verifies = true)
 
-  protected def run(source: String, mode: BuildMode, packages: Packages = Packages.none, options: List[String] = Nil, environment: Map[String, String] = Map.empty, arguments: List[String] = Nil, input: Array[Byte] = Array.empty, without: Set[Pass] = Pass.leftOut)(
+  protected def run(source: String, mode: BuildMode, packages: Packages = NativePackages.all, options: List[String] = Nil, environment: Map[String, String] = Map.empty, arguments: List[String] = Nil, input: Array[Byte] = Array.empty, without: Set[Pass] = Pass.leftOut)(
       using munit.Location
   ): Outcome =
     val folder = Files.createTempDirectory("jez-test")
@@ -47,7 +47,7 @@ trait ProgramChecks extends munit.FunSuite:
     test(s"error: $name") {
       val executable = Files.createTempFile("jez-test", "")
       val errors =
-        try Compiler().compile("test.jez", source, BuildMode.Development, executable, Packages.none).left.getOrElse("")
+        try Compiler().compile("test.jez", source, BuildMode.Development, executable, NativePackages.all).left.getOrElse("")
         finally Files.deleteIfExists(executable): Unit
       assertEquals(errors.split("\n\n").toList.map(_.linesIterator.nextOption().getOrElse("")), expected.toList)
     }

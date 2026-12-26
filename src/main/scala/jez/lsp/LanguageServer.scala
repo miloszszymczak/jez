@@ -270,7 +270,9 @@ final class LanguageServer(input: InputStream, output: OutputStream, pause: Int 
   /** The library is inside the compiler, so an editor needs a copy of it. */
   private def libraryFile(source: Source): Path =
     val file = libraryFolder.resolve(source.name)
-    if !Files.exists(file) || Files.readString(file) != source.text then
+    // A native package has files of its own.
+    if !file.startsWith(libraryFolder) then ()
+    else if !Files.exists(file) || Files.readString(file) != source.text then
       Files.createDirectories(file.getParent)
       if Files.exists(file) then file.toFile.setWritable(true): Unit
       Files.writeString(file, source.text)

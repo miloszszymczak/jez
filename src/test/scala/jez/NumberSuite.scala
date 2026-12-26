@@ -89,7 +89,7 @@ class NumberSuite extends ProgramChecks:
     "Half in arrays, YAML and Avro",
     """import jez.math.vector.*
       |import jez.yaml.*
-      |import jez.avro.*
+      |import avro.*
       |import jez.hocon.*
       |record Row(id: ULong, size: Half, more: Half+)
       |record Small(size: Half, all: List[Half])
@@ -119,7 +119,7 @@ class NumberSuite extends ProgramChecks:
   testMistakes(
     "wrong uses of ULong and Half",
     """import jez.math.gcd
-      |import jez.avro.*
+      |import avro.*
       |record R(a: ULong)
       |fn main(): Unit = {
       |  vl a: ULong = -1

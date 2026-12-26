@@ -93,6 +93,6 @@ final class Compiler(
         counted.flatMap { counted =>
           report.foreach(_.addCounting(counted))
           val text = Emitter.emit(counted, checkMemory, threads, sanitizer = options.collectFirst { case s"-fsanitize=$name" => name }, reuses = !without(Pass.Reuse), verifies = verifies, locates = report.isDefined)
-          clang.link(text, executable, all, MathCode.of(program) ++ ZoneCode.of(program), report.map(report => report.addRecord))
+          clang.link(text, executable, all, MathCode.of(program) ++ ZoneCode.of(program) ++ program.parts, report.map(report => report.addRecord))
         }
       case problems => Left(problems.mkString("\n"))

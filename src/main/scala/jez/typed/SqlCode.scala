@@ -5,7 +5,7 @@ import scala.collection.mutable
 import jez.syntax.Span
 
 /** Makes the code that reads the rows of a database into values, and that turns values into those of a query. The rest is
-  * in `sql.jez`, and what reads the bytes in `postgres.c`. All types here are complete, without type parameters.
+  * in `sql.jez`, and what reads the bytes in `rows.c`. All types here are complete, without type parameters.
   *
   * A row has a list of fields, whatever its type is: those of a record, those of all parts of a tuple, or only one. The
   * database finds the column for each of them once. After that, only their numbers count.
@@ -14,7 +14,7 @@ final class SqlCode(json: JsonCode):
   import JsonCode.{ifPresent, none, some}
   import SqlCode.*
 
-  /** A line for each field, as `_choose` in `postgres.jez` reads it. */
+  /** A line for each field, as the driver reads it. */
   def fields(tpe: Type): Expr = Expr.Text(shapeOf(tpe).fields.map(_.line).mkString("\n"))
 
   /** Reads the row where the reader is. The result is `None` after a mistake, which the reader remembers. */
@@ -147,7 +147,7 @@ private[jez] object SqlCode:
   private val nowhere = Span(0, 0)
   val path: List[String] = List("jez", "sql")
 
-  /** `kind` is how `postgres.c` calls the type of a column that fits. */
+  /** `kind` is how drivers call the type of a column that fits. */
   final case class Field(name: String, kind: Char, isArray: Boolean, tpe: Type, parameter: Option[Parameter]):
     def line: String =
       val flags = (if isArray then "a" else "") + (if JsonCode.isOption(tpe) then "n" else "") + (if parameter.exists(_.hasDefault) then "d" else "")

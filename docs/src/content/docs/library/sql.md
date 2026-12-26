@@ -3,11 +3,19 @@ title: SQL and PostgreSQL
 description: Queries with safe values, rows as records, transactions, and results as streams.
 ---
 
-`jez.sql` has queries and what comes back from them. `jez.sql.postgres` connects to PostgreSQL, from version 14 on. The driver is written in jez, so nothing has to be installed for it.
+`jez.sql` has queries and what comes back from them. The package `postgres` connects to PostgreSQL, from version 14 on. The driver is written in jez, so nothing has to be installed for it.
+
+It is a [package of its own](/jez/start/packages/#native-packages), which doesn't come with the compiler. It isn't in the index yet. Until then, take it from the folder `packages/postgres` of [jez's repository](https://github.com/jez-lang/jez):
+
+```hocon
+dependencies {
+  postgres { folder = "../jez/packages/postgres" }
+}
+```
 
 ```jez
 import jez.sql.*
-import jez.sql.postgres.Postgres
+import postgres.Postgres
 
 record User(id: Int, fullName: String, age: Int+)
 
@@ -91,7 +99,7 @@ a = $1 or b = $2
 
 ```jez
 import jez.sql.*
-import jez.sql.postgres.Postgres
+import postgres.Postgres
 
 @table("users")
 record User(id: Int, name: String, age: Int+)
@@ -169,7 +177,7 @@ The type in brackets says what a row becomes:
 
 ```jez
 import jez.sql.*
-import jez.sql.postgres.Postgres
+import postgres.Postgres
 
 record Author(id: Int, name: String)
 record Book(id: Int, title: String)
@@ -213,7 +221,7 @@ A `null` for a type without `+` is an error that names the column. The first tim
 
 ```jez
 import jez.sql.*
-import jez.sql.postgres.Postgres
+import postgres.Postgres
 
 fn main(): Result[Unit, Error] = {
   vl db = Postgres.open("postgres://me:secret@localhost/shop")?
@@ -240,7 +248,7 @@ Err(column "nothing" does not exist, at: nothing)
 
 ```jez
 import jez.sql.*
-import jez.sql.postgres.Postgres
+import postgres.Postgres
 
 record NoMoney(message: String) extends Error
 
@@ -284,7 +292,7 @@ A transaction inside of another one is a savepoint, so it can be undone without 
 
 ```jez
 import jez.sql.*
-import jez.sql.postgres.Postgres
+import postgres.Postgres
 
 fn main(): Result[Unit, Error] = {
   vl db = Postgres.open("postgres://me:secret@localhost/shop")?
@@ -303,7 +311,7 @@ Ok(14285)
 
 ```jez
 import jez.sql.*
-import jez.sql.postgres.Postgres
+import postgres.Postgres
 
 record Reading(sensor: Int, celsius: Double)
 
@@ -330,7 +338,7 @@ The fields of a record say which columns get a value. A tuple needs one for each
 
 ```jez
 import jez.sql.*
-import jez.sql.postgres.Postgres
+import postgres.Postgres
 import jez.stream.*
 
 fn main(): Result[Unit, Error] = {
@@ -368,6 +376,8 @@ For a file marked `-- no transaction`, the runner holds a session lock on one co
 Check the database before retrying. If the command completed, verify the file and remove the `pending:` prefix from that row's checksum. If it did not complete, undo any partial changes and remove the pending row before running the migration again. Keep other migration runners stopped during recovery.
 
 ## Checking queries
+
+`jez sql` uses the driver that the project names in `dependencies`.
 
 The compiler doesn't need a database, so it can't know whether a column exists. `jez sql check` asks the one in `DATABASE_URL` about all queries of the project, without running them:
 

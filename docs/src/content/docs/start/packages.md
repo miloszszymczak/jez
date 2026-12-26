@@ -63,7 +63,16 @@ If the files of a version aren't those that the lock file names, the build stops
 
 A project can only import what its own `project.jp` names, not what its packages use themselves. What is `private` in a package can't be used outside of it.
 
-Building never runs code of a package. A package can only have code in jez.
+Building never runs code of a package. A package can only have code in jez, apart from native ones.
+
+## Native packages
+
+Some parts of jez follow something outside of it, such as a database, so they are packages with versions of their own: `postgres` and `avro`. They contain C, and use functions of the library that nobody else can, because those skip checks that keep programs safe. `native = 1` in `project.jp` allows both. The number is the version of what the compiler offers them, and a compiler without that version says so.
+
+- jez only takes them from a folder on this computer and from `github.com/jez-lang`.
+- A program can have only one version of each.
+- They have no `main` and no `dependencies`.
+- The checksum in `project.lock` covers the C files too.
 
 ## Publish a package
 

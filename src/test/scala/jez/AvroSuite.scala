@@ -3,12 +3,12 @@ package jez
 import jez.lower.BuildMode
 import java.nio.file.{Files, Path}
 
-/** The package 'jez.avro'. The comparison with the Java library was run by hand, see plans/formats.md. The files in
+/** The package 'avro' in 'packages/avro'. The comparison with the Java library was run by hand, see plans/formats.md. The files in
   * 'src/test/resources/avro' are from that library.
   */
 class AvroSuite extends WorkerChecks:
 
-  private val imports = "import jez.avro.*\nimport jez.json.{Json, JsonError}\nimport jez.time.*\n"
+  private val imports = "import avro.*\nimport jez.json.{Json, JsonError}\nimport jez.time.*\n"
 
   private def program(setup: String, body: String): String =
     s"$imports$setup\nfn run(): Result[Unit, Error] = {\n$body  Ok(())\n}\nfn main(): Unit = run() match {\n  case Ok(_) => ()\n  case Err(error) => print(error.message)\n}\n"
@@ -24,7 +24,7 @@ class AvroSuite extends WorkerChecks:
   private def problem(setup: String, body: String, message: String)(using munit.Location): Unit =
     val executable = Files.createTempFile("jez-test", "")
     val found =
-      try Compiler().compile("test.jez", program(setup, s"  $body\n"), BuildMode.Development, executable, Packages.none).left.getOrElse("")
+      try Compiler().compile("test.jez", program(setup, s"  $body\n"), BuildMode.Development, executable, NativePackages.all).left.getOrElse("")
       finally Files.deleteIfExists(executable): Unit
     assert(found.contains(message), found)
 

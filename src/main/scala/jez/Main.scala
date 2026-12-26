@@ -9,7 +9,7 @@ import jez.llvm.ObjectCache
 import jez.lower.BuildMode
 import jez.lsp.LanguageServer
 import jez.syntax.{Formatter, Parser}
-import jez.typed.Test
+import jez.typed.{BrokenPackage, Library, Test}
 
 /** The command line. */
 object Main:
@@ -64,7 +64,7 @@ object Main:
   def main(args: Array[String]): Unit =
     // Trees are walked by recursion, and long functions make deep trees.
     var status = 0
-    val thread = Thread(null, () => status = command(args.toList), "jez", 1L << 29)
+    val thread = Thread(null, () => status = (try command(args.toList) catch case broken: BrokenPackage => failure(broken.getMessage)), "jez", 1L << 29)
     thread.start()
     thread.join()
     sys.exit(status)
@@ -93,7 +93,7 @@ object Main:
           case Nil      => 0
           case problems => failure(problems.mkString("\n"))
       case List("sql", "check")                                  => withModules(DatabaseTools.check)
-      case List("sql", "migrate")                                => inProject(DatabaseTools.migrate)
+      case List("sql", "migrate")                                => withModules(DatabaseTools.migrate)
       case List("lsp") if mode == BuildMode.Development          => serveEditor()
       case "format" :: rest if mode == BuildMode.Development =>
         rest.filter(_ != "--check") match
@@ -110,7 +110,7 @@ object Main:
       case List("build", file) =>
         withSource(file)(build(_, mode, Path.of(Path.of(file).getFileName.toString.stripSuffix(".jez")).toAbsolutePath, own.contains("--report")))
       case List("check", "--services") if mode == BuildMode.Development => withModules { (project, modules) =>
-        services(Loader.loadAll(modules.files(withTests = true), (Project.files(project.source) ++ Project.files(project.test)).map(_._2).distinct))
+        services(Loader.loadAll(modules.files(withTests = true), project.files.map(_._2).distinct))
       }
       case List("check", "--services", file) if mode == BuildMode.Development =>
         withSource(file)(one => services(Loader.load(one.name, one.text, one.packages, one.path)))
@@ -215,6 +215,7 @@ object Main:
   /** Reads the main file of the project. */
   private def withProject(action: (Project, Source) => Int)(using Access): Int = withModules { (project, modules) =>
     project.main match
+      case None if project.native.isDefined => failure(s"'${project.name}' is a native package, so it has no program")
       case None => failure(s"the project '${project.name}' has no program. Add 'main = src/main.jez' to ${Project.fileName}")
       case Some(file) =>
         try action(project, sourceIn(project, file, Files.readString(file), modules))
@@ -244,11 +245,13 @@ object Main:
   /** Checks all files, and then the program for what only shows when everything is known. */
   private def check(project: Project, modules: Modules): Int =
     val packages = modules.files(withTests = true)
-    val files = Project.files(project.source) ++ Project.files(project.test)
-    if files.isEmpty then failure(s"the project '${project.name}' has no files in '${Project.shown(project.source)}'")
+    val files = project.files
+    if files.isEmpty && project.native.isEmpty then failure(s"the project '${project.name}' has no files in '${Project.shown(project.source)}'")
     else
       val ofProgram = project.main.filter(Files.isRegularFile(_)).map(file => sourceIn(project, file, Files.readString(file), modules))
-      finished(safely(Compiler().checkFiles(packages, files.map(_._2).distinct).flatMap { _ =>
+      if project.native.isDefined then Library.standard.checkAll(packages.pathFor(Nil, List(project.name)))
+      if files.isEmpty then 0
+      else finished(safely(Compiler().checkFiles(packages, files.map(_._2).distinct).flatMap { _ =>
         ofProgram.fold(Right(()))(one => Compiler().check(one.name, one.text, one.packages, one.path))
       }))
 
@@ -269,8 +272,9 @@ object Main:
       }
 
   private def testProject(name: String, isSequential: Boolean)(using Access): Int = withModules { (project, modules) =>
-    val files = Project.files(project.source) ++ Project.files(project.test)
-    if files.isEmpty then failure(s"the project '${project.name}' has no files in '${Project.shown(project.source)}'")
+    val files = project.files
+    if files.isEmpty && project.native.isDefined then failure(s"the package '${project.name}' has no tests in '${Project.shown(project.test)}'")
+    else if files.isEmpty then failure(s"the project '${project.name}' has no files in '${Project.shown(project.source)}'")
     else
       val loaded = Loader.loadAll(modules.files(withTests = true), files.map(_._2).distinct)
       runTests(loaded, project.folder, isSequential, test => name.isEmpty || s"${test.fullName}: ${test.text}".contains(name))

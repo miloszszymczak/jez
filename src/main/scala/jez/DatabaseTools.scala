@@ -6,22 +6,23 @@ import jez.lower.BuildMode
 import jez.syntax.SourceError
 import jez.typed.{DatabaseQuery, JsonCode}
 
-/** The commands `jez sql`. The library has the driver, so they compile a small program that uses it. */
+/** The commands `jez sql`. A package has the driver, so they compile a small program that uses it. */
 object DatabaseTools:
-  private val program = "import jez.sql.postgres.SqlTools\n\nfn main(): Result[Unit, Error] = SqlTools.run()\n"
+  private val program = "import driver.SqlTools\n\nfn main(): Result[Unit, Error] = SqlTools.run()\n"
 
   private def failure(message: String): Int =
     Console.err.println(message)
     1
 
   /** Runs the program, and returns its status and what it has printed. Its errors go to the terminal. */
-  private def run(project: Project, command: String, data: Path): Either[String, (Int, List[String])] =
+  private def run(project: Project, modules: Modules, command: String, data: Path): Either[String, (Int, List[String])] =
     sys.env.get("DATABASE_URL").filter(_.nonEmpty).orElse(project.database) match
       case None => Left(s"'jez sql' needs the address of a database, in the variable DATABASE_URL or as 'sql.database = \"postgres://...\"' in ${Project.fileName}")
+      case Some(_) if modules.driver.isEmpty => Left("'jez sql' needs the driver of the database. Add it to the project with 'jez add postgres'")
       case Some(address) =>
         val executable = Files.createTempFile("jez-sql", "")
         try
-          Compiler().compile("sql.jez", program, BuildMode.Release, executable).map { _ =>
+          Compiler().compile("sql.jez", program, BuildMode.Release, executable, modules.driver.get).map { _ =>
             val builder = ProcessBuilder(executable.toString).directory(project.folder.toFile).redirectError(ProcessBuilder.Redirect.INHERIT)
             builder.environment.put("DATABASE_URL", address)
             builder.environment.put("JEZ_SQL_COMMAND", command)
@@ -33,16 +34,15 @@ object DatabaseTools:
           }
         finally Files.deleteIfExists(executable): Unit
 
-  def migrate(project: Project): Int =
+  def migrate(project: Project, modules: Modules): Int =
     val folder = project.migrations.getOrElse(project.folder.resolve("migrations"))
-    run(project, "migrate", project.folder.relativize(folder)).fold(failure, { (status, lines) =>
+    run(project, modules, "migrate", project.folder.relativize(folder)).fold(failure, { (status, lines) =>
       lines.foreach(println)
       status
     })
 
   def check(project: Project, modules: Modules): Int =
-    val files = Project.files(project.source) ++ Project.files(project.test)
-    val loaded = Loader.loadAll(modules.files(withTests = true), files.map(_._2).distinct)
+    val loaded = Loader.loadAll(modules.files(withTests = true), project.files.map(_._2).distinct)
     Compiler().queriesIn(loaded) match
       case Left(errors) => failure(errors)
       case Right(all) =>
@@ -56,7 +56,7 @@ object DatabaseTools:
           val data = Files.createTempFile("jez-sql", ".json")
           try
             Files.writeString(data, known.map(json).mkString("[", ",\n", "]"))
-            run(project, "check", data).fold(failure, { (status, lines) =>
+            run(project, modules, "check", data).fold(failure, { (status, lines) =>
               val problems = lines.flatMap(line => line.split(" ", 2) match
                 case Array(index, message) => index.toIntOption.flatMap(known.lift).map(query => SourceError(message, query.span))
                 case _                     => None

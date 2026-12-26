@@ -1,4 +1,4 @@
-// The package 'jez.sql.postgres': what the commands 'jez sql' run. They compile a program
+// The package 'postgres': what the commands 'jez sql' run. They compile a program
 // that only calls this.
 
 import jez.io.File
@@ -33,3 +33,5 @@ object SqlTools {
     }
   }
 }
+
+fn _sql_setting(name: String): String = _native

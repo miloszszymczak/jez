@@ -41,7 +41,7 @@ trait WorkerChecks extends ProgramChecks:
     inFolder { folder =>
       val executable = folder.resolve("program")
       Compiler(checkMemory = mode == BuildMode.Development, options = options, verifies = true)
-        .compile("test.jez", source, mode, executable, Packages.none).left.foreach(problems => fail("\n" + problems))
+        .compile("test.jez", source, mode, executable, NativePackages.all).left.foreach(problems => fail("\n" + problems))
       val inputFile = Files.writeString(folder.resolve("input"), input)
       for count <- workers; environment <- environments yield
         val (output, errors) = (folder.resolve("output"), folder.resolve("errors"))

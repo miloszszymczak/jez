@@ -1,31 +1,4 @@
-// What compresses the blocks of an Avro file: Snappy, and reading Zstandard (RFC 8878). Deflate is in `deflate.c`.
-
-static uint32_t crc32_table[4][256];
-
-static void crc32_prepare(void) {
-  for (uint32_t i = 0; i < 256; i++) {
-    uint32_t crc = i;
-    for (int bit = 0; bit < 8; bit++) crc = crc >> 1 ^ (0xedb88320 & -(crc & 1));
-    crc32_table[0][i] = crc;
-  }
-  for (int t = 1; t < 4; t++)
-    for (int i = 0; i < 256; i++) crc32_table[t][i] = crc32_table[t - 1][i] >> 8 ^ crc32_table[0][crc32_table[t - 1][i] & 255];
-}
-
-// The checksum of gzip, which Avro puts behind a block with Snappy.
-static uint32_t crc32_of(const unsigned char *bytes, size_t length) {
-  static pthread_once_t once = PTHREAD_ONCE_INIT;
-  pthread_once(&once, crc32_prepare);
-  uint32_t crc = 0xffffffff;
-  for (; length >= 4; bytes += 4, length -= 4) {
-    uint32_t four;
-    memcpy(&four, bytes, 4);
-    crc ^= four;
-    crc = crc32_table[3][crc & 255] ^ crc32_table[2][crc >> 8 & 255] ^ crc32_table[1][crc >> 16 & 255] ^ crc32_table[0][crc >> 24];
-  }
-  for (; length > 0; bytes++, length--) crc = crc >> 8 ^ crc32_table[0][(crc ^ *bytes) & 255];
-  return ~crc;
-}
+// What compresses the blocks of an Avro file: Snappy, and reading Zstandard (RFC 8878). The runtime has Deflate.
 
 // Snappy
 

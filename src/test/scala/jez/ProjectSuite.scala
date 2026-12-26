@@ -41,7 +41,7 @@ class ProjectSuite extends munit.FunSuite:
   }
 
   for (text, line, error) <- List(
-      ("nme = a", 1, "1: a project has no 'nme'. It can have 'name', 'version', 'description', 'license', 'main', 'folders', 'dependencies' and 'sql'"),
+      ("nme = a", 1, "1: a project has no 'nme'. It can have 'name', 'version', 'description', 'license', 'main', 'folders', 'dependencies', 'sql' and 'native'"),
       ("version = 1.0.0", 1, "1: a project needs a name, as in 'name = shop'"),
       ("name = Shop", 1, "8: a name has small letters, digits, '-' and '_', and starts with a letter"),
       ("name = shop\nversion = 1", 2, "11: a version has three numbers, as in 1.2.0"),

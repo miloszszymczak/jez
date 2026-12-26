@@ -1,4 +1,4 @@
-// The package 'jez.avro'. The code in C turns Avro into JSON and back, by the schema that the compiler makes for a type
+// The package 'avro'. The code in C turns Avro into JSON and back, by the schema that the compiler makes for a type
 // or that a program gives. The code of 'jez.json' does the rest.
 
 import jez.json.{

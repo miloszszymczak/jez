@@ -56,12 +56,12 @@ class SqlToolSuite extends Databases:
   project.test("migrations and checks") { folder =>
     assume(sys.env.get("DATABASE_URL").isEmpty, "DATABASE_URL would win over the project")
     val create = "create table users (id serial primary key, name text not null, age int);\ninsert into users (name) values ('Ann');\n"
-    write(folder, "project.jp", s"name = shop\nsql { database = \"${address(17)}\", migrations = changes }\n")
+    write(folder, "project.jp", s"name = shop\nsql { database = \"${address(17)}\", migrations = changes }\ndependencies { postgres { folder = \"${NativePackages.folder("postgres").getParent.toAbsolutePath}\" } }\n")
     write(folder, "src/main.jez", source)
     write(folder, "changes/001_users.sql", "drop table if exists jez_migrations_none, users;\n" + create)
     write(folder, "changes/010_index.sql", "-- no transaction\ncreate index concurrently on users (name);\n")
     write(folder, "changes/2_more.sql", "alter table users add column city text;\n")
-    def migrate() = shown(folder)((project, _) => DatabaseTools.migrate(project))
+    def migrate() = shown(folder)(DatabaseTools.migrate)
     def check() = shown(folder)(DatabaseTools.check)
     assertEquals(migrate(), (0, "applied 001_users.sql\napplied 2_more.sql\napplied 010_index.sql"))
     assertEquals(migrate(), (0, "nothing to do"))
@@ -86,7 +86,7 @@ class SqlToolSuite extends Databases:
     def migrated(files: (String, String)*): String =
       Files.createDirectories(folder.resolve("m"))
       for (name, text) <- files do write(folder, s"m/$name", text)
-      val source = s"""import jez.sql.postgres.Postgres
+      val source = s"""import postgres.Postgres
                       |fn main(): Unit = Postgres.open("$address") match {
                       |  case Ok(db) => print(db.migrate("$folder/m").mapErr(e => e.message))
                       |  case Err(e) => print(e.message)

@@ -186,6 +186,18 @@ class LanguageServerSuite extends munit.FunSuite:
       |class Smtp(settings: Settings) extends Mailer { fn send(to: String): Unit = () }
       |""".stripMargin
 
+  editor.test("a native package") { editor =>
+    val folder = Path.of("packages/avro").toAbsolutePath
+    editor.write("project.jp", s"name = shop\ndependencies { avro { folder = \"$folder\" } }\n")
+    val text = "import avro.*\n\nrecord User(id: Int)\n\nfn main(): Unit = print(User(1).toAvro)\n"
+    editor.open("src/main.jez", text)
+    assertEquals(editor.errorsIn("src/main.jez"), Nil)
+    val found = editor.ask("definition", "src/main.jez", after(text, ").toAv")).toOption.get
+    assertEquals(found("uri").text, Some(folder.resolve("src/avro.jez").toUri.toString))
+    assertEquals(offered(editor, "import av|\n", "avro"), "avro")
+    assertEquals(offered(editor, "import avro.|\n", "Avro", "AvroCodec", "_readAvro", "toAvro"), "Avro; AvroCodec; toAvro")
+  }
+
   editor.test("from a parameter to its service") { editor =>
     val main =
       """import mail.{Mailer, Settings}

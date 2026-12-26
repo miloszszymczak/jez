@@ -1,9 +1,9 @@
 // The package 'jez.sql': queries for databases, and their rows as values of the
-// program. 'jez.sql.postgres' has the connection to PostgreSQL.
+// program. The package 'postgres' has the connection to PostgreSQL.
 //
 // '_sqlFields', '_readRow' and '_sqlValue' stand for code that the compiler makes for
 // each type, in 'SqlCode.scala'. That code calls many functions here. Rows are read
-// from the bytes that have arrived, by 'postgres.c', without values in between.
+// from the bytes that have arrived, by 'rows.c', without values in between.
 
 import jez.json.{_Reading, _json_done, _json_start, _readAll}
 import jez.stream.{Stream, _Next, _Item, _Over}

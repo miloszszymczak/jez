@@ -8,6 +8,7 @@ import scala.collection.mutable
 import jez.ProjectFile.{Fields, Items, Text, fail}
 import jez.llvm.ObjectCache
 import jez.syntax.{SourceError, Span}
+import jez.typed.{Library, NativePackage}
 
 /** An entry in `dependencies`. `span` is its place in `project.jp`. */
 final case class Dependency(name: String, from: Dependency.From, span: Span)
@@ -28,26 +29,46 @@ final class Modules(project: Project, packages: Map[String, Modules.Module]):
 
   /** With `withTests`, the files in the test folder belong to the packages of the project too. */
   def files(withTests: Boolean, read: Path => String = Packages.read): Packages =
-    val own = Packages.in(project.source :: Option.when(withTests)(project.test).toList, read)
+    val own = Packages.in(Option.when(project.native.isEmpty)(project.source).toList ++ Option.when(withTests)(project.test), read)
+    val natives = packages.collect { case (name, Modules.Module(source, _, Some(own))) => name -> Library.add(NativePackage.in(own, source, read)) }
     new Packages:
       def files(path: List[String]): List[(String, String)] = path match
         case name :: rest if packages.contains(name) && name.nonEmpty => Packages.in(List(packages(name).source)).files(rest)
         case _                                                         => own.files(path)
 
-      override def folders: List[List[String]] = Project.files(project.source).map(_._2).distinct
+      override def folders: List[List[String]] = (if project.native.isEmpty then Project.files(project.source) else Nil).map(_._2).distinct
       override def isTest(name: String): Boolean = Path.of(name).toAbsolutePath.normalize.startsWith(project.test.toAbsolutePath.normalize)
 
       override def pathFor(from: List[String], path: List[String]): List[String] =
         val module = from.headOption.filter(packages.contains).getOrElse("")
-        def start(name: String) = if name.isEmpty then Nil else List(name)
+        def start(name: String) = natives.getOrElse(name, if name.isEmpty then Nil else List(name))
         if path.head == "jez" then path
         else
           packages(module).names.get(path.head) match
             case Some(other) => start(other) ++ path.tail
-            case None        => start(module) ++ path
+            case None if module.isEmpty && project.native.isDefined && path.head == project.name => start(module) ++ path.tail
+            case None => (if module.isEmpty then Nil else List(module)) ++ path
+
+  /** The native packages that the project itself can import, by the names that it gives them. */
+  private def natives: Map[String, List[String]] =
+    packages("").names.map((alias, name) => alias -> packages(name)).collect { case (alias, Modules.Module(source, _, Some(own))) =>
+      alias -> Library.add(NativePackage.in(own, source, Packages.read))
+    }
+
+  /** The packages that the project itself can import: the folders of their files, by the names that it gives them. */
+  def imported: Map[String, Path] = packages("").names.map((alias, name) => alias -> packages(name).source)
+
+  /** For a program that imports the tools behind `jez sql` from the package `driver`, if the project has a driver. */
+  def driver: Option[Packages] =
+    natives.toList.sortBy(_._1).map(_._2).find(path => Library.standard.definitions(path).exists(_.contains("SqlTools"))).map { found =>
+      new Packages:
+        def files(path: List[String]): List[(String, String)] = Nil
+        override def pathFor(from: List[String], path: List[String]): List[String] = if path.head == "driver" then found ++ path.tail else path
+    }
 
 object Modules:
-  final case class Module(source: Path, names: Map[String, String])
+  /** `native` is the name of a native package, which every program knows it by. */
+  final case class Module(source: Path, names: Map[String, String], native: Option[String] = None)
 
 /** Finds the versions of all packages that a project needs: the newest ones
   * that fit all, or those of `project.lock` as long as they fit. Different lines
@@ -114,6 +135,8 @@ final class Dependencies(project: Project, cache: GitCache, index: String, isLoc
           names.getOrElse(key, {
             val all = known.getOrElse(key, Set.empty) + requirement
             val (locked, other) = chosen.getOrElseUpdate((key, all), choose(dependency.name, url, all, indexName).fold(problem, identity))
+            if other.native.isDefined && !isTrusted(url) then problem(s"'${other.name}' is a native package, and those only come from a folder or from github.com/jez-lang")
+            for message <- problemWith(other) do problem(message)
             val name = nameFor(key, other.name)
             needed(key) = locked
             add(name, other, isFromGit = true)
@@ -125,6 +148,7 @@ final class Dependencies(project: Project, cache: GitCache, index: String, isLoc
             names.getOrElse(path, {
               if !Files.isRegularFile(path.resolve(Project.fileName)) then problem(s"there is no ${Project.fileName} in ${Project.shown(path)}")
               val other = folders.getOrElseUpdate(path, Project.read(path).fold(message => throw Problem(message), identity))
+              for message <- problemWith(other) do problem(message)
               val name = nameFor(path, other.name)
               add(name, other, isFromGit = false)
               name
@@ -133,8 +157,15 @@ final class Dependencies(project: Project, cache: GitCache, index: String, isLoc
           case From.Index(name, requirement) => fromGit(addressOf(name).fold(problem, identity), requirement, Some(name))
         )
       }
-      modules(name) = Modules.Module(one.source, others.toMap)
+      modules(name) = Modules.Module(one.source, others.toMap, one.native.map(_ => one.name))
 
+    /** What keeps this compiler from using a native package. All of them share the names of their functions in C. */
+    def problemWith(one: Project): Option[String] =
+      if one.native.exists(!NativePackage.versions(_)) then
+        Some(s"'${one.name}' ${one.version} needs version ${one.native.get} of the native interface, and this jez has ${NativePackage.versions.toList.sorted.mkString(" and ")}. Use another version of either")
+      else Option.when(one.native.isDefined && modules.values.exists(_.native.contains(one.name)))(s"a program can only have one version of '${one.name}', because it is a native package")
+
+    for message <- problemWith(project) do throw Problem(message)
     add("", project, isFromGit = false)
     (Modules(project, modules.toMap), needed.values.toList, found.toMap)
 
@@ -191,7 +222,11 @@ object Dependencies:
   val mark = '\u0001'
 
   /** Removes what the user didn't write. */
-  def shown(message: String): String = message.replaceAll(s"$mark\\d*", "")
+  def shown(message: String): String = message.replaceAll(s"jez\\.([a-z0-9_-]+)$mark\\d*", "$1").replaceAll(s"$mark\\d*", "")
+
+  /** Whether a native package can come from this address. Those on this computer are the user's own. */
+  private[jez] def isTrusted(url: String): Boolean =
+    url.startsWith("file://") || url.matches("(https://|ssh://git@|git@)github\\.com[/:]jez-lang/[\\w.-]+")
 
   private final class Problem(val message: String) extends Exception(message, null, false, false)
 
@@ -243,5 +278,6 @@ object Dependencies:
 
   /** Covers everything that a build reads. */
   private def checksum(project: Project): String =
-    val files = project.folder.resolve(Project.fileName) :: Project.files(project.source).map(_._1)
+    val code = if project.native.isDefined then NativePackage.codeIn(project.source) else Nil
+    val files = project.folder.resolve(Project.fileName) :: Project.files(project.source).map(_._1) ++ code
     ObjectCache.key(files.flatMap(file => List(project.folder.relativize(file).toString.getBytes(UTF_8), Files.readAllBytes(file))))
